@@ -5,6 +5,7 @@ import { createTrip } from '../api/tripApi';
 import { getBookings } from '../api/bookingApi';
 import { getVehicles } from '../api/vehicleApi';
 import apiClient from '../api/apiClient';
+import notify from '../utils/notify';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -43,7 +44,6 @@ const TripPlanner = () => {
   const [draftCode, setDraftCode] = useState(initialDraftCode);
   const [savingDraft, setSavingDraft] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [toastMsg, setToastMsg] = useState(null); // { type, text, code }
   const [confirmAction, setConfirmAction] = useState(null); // 'reset' | 'cancel' | null
 
   const [isOverrideModalOpen, setIsOverrideModalOpen] = useState(false);
@@ -69,7 +69,11 @@ const TripPlanner = () => {
   const [stops, setStops] = useState(createInitialStops);
 
   const showToast = (toast, { scrollTop = false } = {}) => {
-    setToastMsg(toast);
+    const text = toast?.text || '';
+    if (toast?.type === 'success') notify.success(text);
+    else if (toast?.type === 'error') notify.error(text);
+    else if (toast?.type === 'warning') notify.warning(text);
+    else notify.info(text);
     if (scrollTop) {
       containerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -210,13 +214,6 @@ const TripPlanner = () => {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
-
-  // Auto-hide toast banner after 6 seconds
-  useEffect(() => {
-    if (!toastMsg) return;
-    const timer = setTimeout(() => setToastMsg(null), 6000);
-    return () => clearTimeout(timer);
-  }, [toastMsg]);
 
   // Group counts of available approved bookings by requestedDate for quick-select pills
   const availableDateCounts = useMemo(() => {
@@ -563,41 +560,6 @@ const TripPlanner = () => {
           </button>
         </div>
       </div>
-
-      {/* Inline Toast Banner for Validation, Override, Draft Save & Reset Feedback */}
-      {toastMsg && (
-        <div
-          className={`mb-4 flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm shadow-xs ${
-            toastMsg.type === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : toastMsg.type === 'error'
-              ? 'border-red-200 bg-red-50 text-red-700'
-              : toastMsg.type === 'warning'
-              ? 'border-amber-200 bg-amber-50 text-amber-800'
-              : 'border-blue-200 bg-blue-50 text-blue-800'
-          }`}
-        >
-          <span className="font-medium">{toastMsg.text}</span>
-          <div className="flex items-center gap-3 shrink-0">
-            {toastMsg.type === 'success' && toastMsg.code && (
-              <button
-                type="button"
-                onClick={() => navigate('/trips?tab=Drafts')}
-                className="text-xs font-bold underline hover:opacity-80"
-              >
-                View Drafts
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setToastMsg(null)}
-              className="text-xs font-semibold opacity-70 hover:opacity-100"
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Dispatch Schedule & Booking Date Filter Bar */}
       <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm mb-6 flex flex-wrap items-center justify-between gap-4">

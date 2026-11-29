@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Trash2 } from 'lucide-react';
 import apiClient from '../api/apiClient';
+import notify from '../utils/notify';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -39,24 +40,21 @@ const TripPlannerList = () => {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [toastMsg, setToastMsg] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null); // draft trip code awaiting confirmation
   const [deleting, setDeleting] = useState(false);
 
   // Pick up toast passed from TripPlanner on redirect (e.g. after dispatch or save draft)
   useEffect(() => {
     if (location.state?.toast) {
-      setToastMsg(location.state.toast);
+      const toast = location.state.toast;
+      const text = toast?.text || '';
+      if (toast?.type === 'success') notify.success(text);
+      else if (toast?.type === 'error') notify.error(text);
+      else if (toast?.type === 'warning') notify.warning(text);
+      else notify.info(text);
       navigate(location.pathname + location.search, { replace: true, state: {} });
     }
   }, [location, navigate]);
-
-  // Auto-hide toast after 6 seconds
-  useEffect(() => {
-    if (!toastMsg) return;
-    const timer = setTimeout(() => setToastMsg(null), 6000);
-    return () => clearTimeout(timer);
-  }, [toastMsg]);
 
   const fetchTrips = () => {
     apiClient
@@ -93,7 +91,7 @@ const TripPlannerList = () => {
       })
       .catch((err) => {
         console.error('Failed to load trips', err);
-        setToastMsg({ type: 'error', text: 'Could not load trips. Please refresh and try again.' });
+        notify.error('Could not load trips. Please refresh and try again.');
         setLoading(false);
       });
   };
@@ -106,13 +104,10 @@ const TripPlannerList = () => {
   const handleStatusChange = async (tripId, newStatus) => {
     try {
       await apiClient.patch(`/trips/${tripId}`, { status: newStatus });
-      setToastMsg({ type: 'success', text: `Trip ${tripId} status updated to ${newStatus}.` });
+      notify.success(`Trip ${tripId} status updated to ${newStatus}.`);
       fetchTrips();
     } catch (err) {
-      setToastMsg({
-        type: 'error',
-        text: err.response?.data?.message || `Failed to update status for ${tripId}.`,
-      });
+      notify.error(err.response?.data?.message || `Failed to update status for ${tripId}.`);
     }
   };
 
@@ -122,14 +117,11 @@ const TripPlannerList = () => {
     setDeleting(true);
     try {
       await apiClient.delete(`/trips/${encodeURIComponent(deleteTarget)}`);
-      setToastMsg({ type: 'success', text: `Draft ${deleteTarget} has been deleted.` });
+      notify.success(`Draft ${deleteTarget} has been deleted.`);
       setDeleteTarget(null);
       fetchTrips();
     } catch (err) {
-      setToastMsg({
-        type: 'error',
-        text: err.response?.data?.message || `Could not delete draft ${deleteTarget}.`,
-      });
+      notify.error(err.response?.data?.message || `Could not delete draft ${deleteTarget}.`);
       setDeleteTarget(null);
     } finally {
       setDeleting(false);
@@ -163,28 +155,6 @@ const TripPlannerList = () => {
           <Plus size={15} strokeWidth={2} /> Create Trip Plan
         </button>
       </div>
-
-      {/* Inline Toast Banner */}
-      {toastMsg && (
-        <div
-          className={`mb-4 flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm shadow-xs ${
-            toastMsg.type === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : toastMsg.type === 'error'
-              ? 'border-red-200 bg-red-50 text-red-700'
-              : 'border-blue-200 bg-blue-50 text-blue-800'
-          }`}
-        >
-          <span className="font-medium">{toastMsg.text}</span>
-          <button
-            type="button"
-            onClick={() => setToastMsg(null)}
-            className="text-xs font-semibold opacity-70 hover:opacity-100 shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col">
         <div className="flex gap-5 border-b border-gray-200 px-5 pt-2">

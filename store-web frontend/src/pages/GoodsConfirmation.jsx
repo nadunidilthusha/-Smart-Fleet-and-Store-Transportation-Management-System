@@ -17,6 +17,7 @@ import {
 import useAuth from "../hooks/useAuth";
 import { ROLES } from "../utils/roles";
 import { formatNumber, formatShortDateTime } from "../utils/formatters";
+import notify from "../utils/notify";
 
 const CARD = "rounded-xl border border-line bg-white";
 const FIELD =
@@ -111,7 +112,6 @@ export default function GoodsConfirmation() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
-  const [message, setMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
   const [activeTab, setActiveTab] = useState("All");
@@ -152,7 +152,9 @@ export default function GoodsConfirmation() {
     try {
       applyData(await getGoodsConfirmation(booking));
     } catch (err) {
-      setError(err?.message || "Unable to load goods confirmation.");
+      const msg = err?.message || "Unable to load goods confirmation.";
+      setError(msg);
+      notify.error(msg);
       setActive(null);
       setQueue([]);
       setLines([]);
@@ -166,7 +168,7 @@ export default function GoodsConfirmation() {
   }, [loadConfirmation]);
 
   const dismissMessage = () => {
-    if (message) setMessage("");
+    if (error) setError("");
   };
 
   const updateLine = (code, patch) => {
@@ -219,7 +221,9 @@ export default function GoodsConfirmation() {
       if (item.field) map[item.field] = item.message;
     }
     setFieldErrors(map);
-    setError(err?.message || "Unable to save.");
+    const msg = err?.message || "Unable to save.";
+    setError(msg);
+    notify.error(msg);
   };
 
   const handleSaveDraft = async () => {
@@ -228,7 +232,8 @@ export default function GoodsConfirmation() {
     setError("");
     try {
       applyData(await saveConfirmationDraft(buildPayload()));
-      setMessage(`${STAGE_LABEL[stage]} draft saved for ${active.id}.`);
+      const msg = `${STAGE_LABEL[stage]} draft saved for ${active.id}.`;
+      notify.success(msg);
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -239,13 +244,17 @@ export default function GoodsConfirmation() {
   const handleConfirm = async () => {
     if (!canEdit) return;
     if (!acknowledged) {
-      setError("Confirm that the physical count matches the quantities entered.");
+      const msg = "Confirm that the physical count matches the quantities entered.";
+      setError(msg);
+      notify.warning(msg);
       return;
     }
     // A difference or damaged / incorrect goods must be explained before the step can be confirmed
     if (hasDiscrepancy && !discrepancyNote.trim()) {
-      setError("Add a discrepancy note to explain the differences.");
-      setFieldErrors((prev) => ({ ...prev, note: "Add a discrepancy note to explain the differences." }));
+      const msg = "Add a discrepancy note to explain the differences.";
+      setError(msg);
+      setFieldErrors((prev) => ({ ...prev, note: msg }));
+      notify.warning(msg);
       return;
     }
 
@@ -253,7 +262,8 @@ export default function GoodsConfirmation() {
     setError("");
     try {
       applyData(await confirmGoodsStage(buildPayload()));
-      setMessage(`${STAGE_LABEL[stage]} confirmed for ${active.id}.`);
+      const msg = `${STAGE_LABEL[stage]} confirmed for ${active.id}.`;
+      notify.success(msg);
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -264,7 +274,9 @@ export default function GoodsConfirmation() {
   // Cancel closes the confirmation and asks the backend to revalidate the trip load and route
   const handleCancel = async () => {
     if (!cancelReason.trim() || cancelReason.trim().length < 3) {
-      setError("Enter a reason for cancelling (at least 3 characters).");
+      const msg = "Enter a reason for cancelling (at least 3 characters).";
+      setError(msg);
+      notify.warning(msg);
       return;
     }
     setIsSaving(true);
@@ -273,11 +285,10 @@ export default function GoodsConfirmation() {
       const data = await cancelGoodsConfirmation({ bookingId: active.id, reason: cancelReason.trim() });
       applyData(data);
       const trips = data.revalidated?.map((t) => t.code).filter(Boolean) ?? [];
-      setMessage(
-        trips.length
-          ? `Confirmation cancelled. ${trips.join(", ")} was recalculated.`
-          : "Confirmation cancelled. The booking is not on a trip."
-      );
+      const msg = trips.length
+        ? `Confirmation cancelled. ${trips.join(", ")} was recalculated.`
+        : "Confirmation cancelled. The booking is not on a trip.";
+      notify.success(msg);
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -377,11 +388,6 @@ export default function GoodsConfirmation() {
         </div>
       </div>
 
-      {message && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
-          {message}
-        </div>
-      )}
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-bad">
           {error}

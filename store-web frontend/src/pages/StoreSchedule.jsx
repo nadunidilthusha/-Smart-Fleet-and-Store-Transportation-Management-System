@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Calendar as CalendarIcon, Clock } from "lucide-react";
 import { getStoreSchedule } from "../api/scheduleApi";
+import notify from "../utils/notify";
 
 const CARD = "min-w-0 rounded-xl border border-line bg-white";
 const TH = "whitespace-nowrap bg-slate-50 px-4 py-3 text-left text-xs font-medium text-mute border-b border-line";
@@ -25,7 +26,11 @@ export default function StoreSchedule() {
         if (alive) setData(res);
       })
       .catch(() => {
-        if (alive) setError("Could not load the schedule for this date.");
+        if (alive) {
+          const msg = "Could not load the schedule for this date.";
+          setError(msg);
+          notify.error(msg);
+        }
       })
       .finally(() => {
         if (alive) setLoading(false);

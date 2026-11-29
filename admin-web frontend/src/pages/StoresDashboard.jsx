@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { deleteStore, getStore, getStoreRecords, parseStoreError, STORE_TYPES } from "../api/storeApi";
+import notify from "../utils/notify";
 
 // Tab keys mapped to store type filters
 const TYPE_TABS = [{ key: "All", label: "All" }, ...STORE_TYPES.map((type) => ({ key: type, label: type }))];
@@ -43,10 +44,9 @@ export default function StoresDashboard() {
   const [statusFilter, setStatusFilter] = useState("All");
   // Track which row action menu is open
   const [openMenu, setOpenMenu] = useState(null);
-  // Delete flow: store awaiting confirmation, the code being deleted, and the success/error banner
+  // Delete flow: store awaiting confirmation and the code being deleted
   const [storeToDelete, setStoreToDelete] = useState(null);
   const [deletingId, setDeletingId] = useState("");
-  const [notice, setNotice] = useState(null);
   // View details dialog: the code opened, the record loaded from the backend, and its loading/error state
   const [detailsCode, setDetailsCode] = useState("");
   const [details, setDetails] = useState(null);
@@ -60,7 +60,9 @@ export default function StoresDashboard() {
       const data = await getStoreRecords();
       setStores(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(parseStoreError(err, "Unable to load stores.").message);
+      const message = parseStoreError(err, "Unable to load stores.").message;
+      setError(message);
+      notify.error(message);
       setStores([]);
     } finally {
       setLoading(false);
@@ -79,7 +81,12 @@ export default function StoresDashboard() {
     setDetailsError("");
     getStore(detailsCode)
       .then((record) => active && setDetails(record))
-      .catch((err) => active && setDetailsError(parseStoreError(err, "Unable to load store details.").message));
+      .catch((err) => {
+        if (!active) return;
+        const message = parseStoreError(err, "Unable to load store details.").message;
+        setDetailsError(message);
+        notify.error(message);
+      });
     return () => {
       active = false;
     };
@@ -92,11 +99,11 @@ export default function StoresDashboard() {
     setDeletingId(code);
     try {
       const result = await deleteStore(code);
-      setNotice({ type: "success", message: result?.message || `Store ${code} deleted successfully.` });
+      notify.success(result?.message || `Store ${code} deleted successfully.`);
       setStoreToDelete(null);
       await loadStores();
     } catch (err) {
-      setNotice({ type: "error", message: parseStoreError(err, "Unable to delete this store.").message });
+      notify.error(parseStoreError(err, "Unable to delete this store.").message);
       setStoreToDelete(null);
     } finally {
       setDeletingId("");
@@ -254,23 +261,6 @@ export default function StoresDashboard() {
 
   return (
     <div className="flex min-h-full flex-col">
-      {/* Result of the last delete attempt */}
-      {notice && (
-        <div
-          role="status"
-          className={`mb-4 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
-            notice.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-700"
-          }`}
-        >
-          <span>{notice.message}</span>
-          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message" className="font-semibold">
-            ×
-          </button>
-        </div>
-      )}
-
       {/* Page header with export and add actions */}
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>

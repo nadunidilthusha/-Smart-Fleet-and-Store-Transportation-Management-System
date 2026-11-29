@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, ZoomControl, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import apiClient from '../api/apiClient';
+import notify from '../utils/notify';
 
 import icon from 'leaflet/dist/images/marker-icon.png';
 import iconShadow from 'leaflet/dist/images/marker-shadow.png';
@@ -55,6 +56,7 @@ const LiveMap = () => {
   const [vehicles, setVehicles] = useState([]);
   const [selectedVehicle, setSelectedVehicle] = useState(null);
   const [loading, setLoading] = useState(true);
+  const fallbackNotified = useRef(false);
 
   useEffect(() => {
     const fetchLiveData = () => {
@@ -87,6 +89,10 @@ const LiveMap = () => {
         // If backend throws 404/500, fallback to Mock Data
         setVehicles(MOCK_VEHICLES);
         setSelectedVehicle(MOCK_VEHICLES[0]);
+        if (!fallbackNotified.current) {
+          fallbackNotified.current = true;
+          notify.info("Live tracking unavailable. Showing sample map data.");
+        }
         setLoading(false);
       });
     };

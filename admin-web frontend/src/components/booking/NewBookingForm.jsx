@@ -6,6 +6,7 @@ import { getItems } from "../../api/itemApi";
 import { getStores } from "../../api/storeApi";
 import useAuth from "../../hooks/useAuth";
 import { formatNumber } from "../../utils/formatters";
+import notify from "../../utils/notify";
 import { VehicleHint } from "./BookingParts";
 
 const CARD = "min-w-0 rounded-xl border border-line bg-white";
@@ -134,7 +135,12 @@ export default function NewBookingForm() {
         setDestination((d) => d || storeList[2]?.name || storeList[1]?.name || "");
         setRows((r) => r.map((row) => (row.code ? row : { ...row, code: itemList[0]?.code ?? "" })));
       })
-      .catch(() => alive && setLoadError("We could not load stores and items. Check your connection and try again."))
+      .catch(() => {
+        if (!alive) return;
+        const msg = "We could not load stores and items. Check your connection and try again.";
+        setLoadError(msg);
+        notify.error(msg);
+      })
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
@@ -168,8 +174,12 @@ export default function NewBookingForm() {
     const e = validate();
     setErrors(e);
     setSubmitError("");
-    if (Object.keys(e).length) return;
+    if (Object.keys(e).length) {
+      notify.warning("Please fix the highlighted fields.");
+      return;
+    }
     setBusy(true);
+    const toastId = notify.loading("Submitting booking…");
     try {
       await createBooking({
         pickup,
@@ -180,9 +190,14 @@ export default function NewBookingForm() {
         notes: notes.trim(),
         requestedBy: user?.name ?? "",
       });
+      notify.dismiss(toastId);
+      notify.success("Booking submitted successfully.");
       navigate("/bookings");
     } catch {
-      setSubmitError("We could not submit this booking. Try again.");
+      const msg = "We could not submit this booking. Try again.";
+      setSubmitError(msg);
+      notify.dismiss(toastId);
+      notify.error(msg);
       setBusy(false);
     }
   };

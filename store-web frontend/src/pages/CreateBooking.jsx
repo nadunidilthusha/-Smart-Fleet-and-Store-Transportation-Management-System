@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowLeftRight, Plus, X } from "lucide-react";
 import { estimateVehicle, getBooking, getBookingOptions, NOTES_LIMIT, saveBooking, STORE_HOURS } from "../api/bookingApi";
 import useAuth from "../hooks/useAuth";
 import { formatNumber, formatShortDateTime } from "../utils/formatters";
+import notify from "../utils/notify";
 import ItemPicker from "../components/booking/ItemPicker";
 import { shortStore } from "../components/booking/BookingParts";
 
@@ -77,7 +78,11 @@ export default function CreateBooking() {
           setRows((r) => r.map((row) => (row.code ? row : { ...row, code: options.items[0]?.code ?? "" })));
         }
       } catch {
-        if (alive) setLoadError("We could not load this form. Check your connection and try again.");
+        if (alive) {
+          const msg = "We could not load this form. Check your connection and try again.";
+          setLoadError(msg);
+          notify.error(msg);
+        }
       } finally {
         if (alive) setLoading(false);
       }
@@ -131,7 +136,10 @@ export default function CreateBooking() {
     const e = draft ? {} : validate();
     setErrors(e);
     setSubmitError("");
-    if (Object.keys(e).length) return;
+    if (Object.keys(e).length) {
+      notify.warning(Object.values(e)[0] || "Please complete the required fields.");
+      return;
+    }
 
     setBusy(true);
     try {
@@ -147,9 +155,16 @@ export default function CreateBooking() {
         },
         editId
       );
+      if (draft) {
+        notify.success(editId ? "Draft saved." : "Booking draft saved.");
+      } else {
+        notify.success(editId ? "Booking updated." : "Booking submitted.");
+      }
       navigate("/bookings");
     } catch {
-      setSubmitError(draft ? "We could not save the draft. Try again." : "We could not submit this booking. Try again.");
+      const msg = draft ? "We could not save the draft. Try again." : "We could not submit this booking. Try again.";
+      setSubmitError(msg);
+      notify.error(msg);
       setBusy(false);
     }
   };

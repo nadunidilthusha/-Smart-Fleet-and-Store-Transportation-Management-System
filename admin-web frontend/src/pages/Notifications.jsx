@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, Bell, CheckCheck, ClipboardList, Route, Truck } from "lucide-react";
 import { getNotifications, markAllNotificationsRead, setNotificationRead } from "../api/notificationApi";
+import notify from "../utils/notify";
 
 const CARD = "min-w-0 rounded-xl border border-line bg-white";
 
@@ -46,7 +47,9 @@ export default function Notifications() {
     try {
       setItems(await getNotifications());
     } catch {
-      setError("We could not load your notifications. Check your connection and try again.");
+      const msg = "We could not load your notifications. Check your connection and try again.";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setLoading(false);
     }
@@ -100,6 +103,7 @@ export default function Notifications() {
       await setNotificationRead(id, read);
     } catch {
       setItems((prev) => prev.map((n) => (n.id === id ? { ...n, read: !read } : n)));
+      notify.error("Could not update notification status.");
     }
   };
 
@@ -108,8 +112,10 @@ export default function Notifications() {
     setItems((prev) => prev.map((n) => ({ ...n, read: true })));
     try {
       await markAllNotificationsRead();
+      notify.success("All notifications marked as read.");
     } catch {
       setItems(before);
+      notify.error("Could not mark all notifications as read.");
     }
   };
 

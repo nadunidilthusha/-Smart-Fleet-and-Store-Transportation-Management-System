@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import apiClient from "../api/apiClient";
+import notify from "../utils/notify";
 
 const pad = (n) => String(n).padStart(2, "0");
 const toLocalDateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -159,7 +160,9 @@ const Schedule = () => {
       .catch((err) => {
         if (!alive) return;
         console.error("Failed to load schedule", err);
-        setError("Could not load schedules for this date.");
+        const msg = "Could not load schedules for this date.";
+        setError(msg);
+        notify.error(msg);
       })
       .finally(() => {
         if (alive) setLoading(false);

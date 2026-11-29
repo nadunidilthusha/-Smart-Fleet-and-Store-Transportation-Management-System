@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { deleteItem, getItemRecords, parseItemError } from "../api/itemApi";
+import notify from "../utils/notify";
 
 // Tab keys mapped to catalog category filters
 const CATEGORY_TABS = [
@@ -53,10 +54,9 @@ export default function ItemsDashboard() {
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [hubFilter, setHubFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
-  // Delete flow: item awaiting confirmation, the code being deleted, and the success/error banner
+  // Delete flow: item awaiting confirmation and the code being deleted
   const [itemToDelete, setItemToDelete] = useState(null);
   const [deletingId, setDeletingId] = useState("");
-  const [notice, setNotice] = useState(null);
 
   // Load item master records whenever the dashboard mounts
   const loadItems = useCallback(async () => {
@@ -66,7 +66,9 @@ export default function ItemsDashboard() {
       const data = await getItemRecords();
       setItems(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(parseItemError(err, "Unable to load items.").message);
+      const message = parseItemError(err, "Unable to load items.").message;
+      setError(message);
+      notify.error(message);
       setItems([]);
     } finally {
       setLoading(false);
@@ -84,11 +86,11 @@ export default function ItemsDashboard() {
     setDeletingId(code);
     try {
       const result = await deleteItem(code);
-      setNotice({ type: "success", message: result?.message || `Item ${code} deleted successfully.` });
+      notify.success(result?.message || `Item ${code} deleted successfully.`);
       setItemToDelete(null);
       await loadItems();
     } catch (err) {
-      setNotice({ type: "error", message: parseItemError(err, "Unable to delete this item.").message });
+      notify.error(parseItemError(err, "Unable to delete this item.").message);
       setItemToDelete(null);
     } finally {
       setDeletingId("");
@@ -247,23 +249,6 @@ export default function ItemsDashboard() {
 
   return (
     <div className="flex min-h-full flex-col">
-      {/* Result of the last delete attempt */}
-      {notice && (
-        <div
-          role="status"
-          className={`mb-4 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
-            notice.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-700"
-          }`}
-        >
-          <span>{notice.message}</span>
-          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message" className="font-semibold">
-            ×
-          </button>
-        </div>
-      )}
-
       {/* Page header with export and add actions */}
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>

@@ -4,6 +4,7 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css';
 import { Truck, CheckCircle2, Navigation, FileText, Package, X } from 'lucide-react';
 import apiClient from '../api/apiClient';
+import notify from '../utils/notify';
 
 import L from 'leaflet';
 import icon from 'leaflet/dist/images/marker-icon.png';
@@ -42,6 +43,7 @@ export default function TripProgressDetail() {
       })
       .catch(err => {
         console.error("Failed to load trip", err);
+        notify.error(err?.response?.data?.message || 'Failed to load trip details.');
         setLoading(false);
       });
   }, [id]);
@@ -56,17 +58,15 @@ const [isSubmitting, setIsSubmitting] = useState(false);
   const handleConfirmReceipt = async () => {
     setIsSubmitting(true);
     try {
-      // API call to backend to mark as complete
       await apiClient.patch(`/store/trips/${id}/complete`);
       
       setReceiptConfirmed(true);
-      alert(`Success! Goods for trip ${id} received and Trip marked as Completed.`);
+      notify.success(`Goods for trip ${id} received. Trip marked as completed.`);
       
-      // Optional: Redirect back to list after 2 seconds
       setTimeout(() => navigate('/trip-progress'), 2000);
     } catch (err) {
       console.error(err);
-      alert(err.response?.data?.message || "Failed to confirm receipt. Try again.");
+      notify.error(err.response?.data?.message || 'Failed to confirm receipt. Try again.');
     } finally {
       setIsSubmitting(false);
     }

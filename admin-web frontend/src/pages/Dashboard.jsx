@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle2, ClipboardList, Route, Search, Truck } from "
 import { getDashboard } from "../api/dashboardApi";
 import { TRIP_STATUS_DOT } from "../utils/constants";
 import { formatLongDate, formatNumber, formatShortDateTime } from "../utils/formatters";
+import notify from "../utils/notify";
 
 const CARD = "min-w-0 rounded-xl border border-line bg-white";
 const TH = "whitespace-nowrap bg-slate-50 px-5 py-2.5 text-left text-[13px] font-medium text-mute";
@@ -402,7 +403,9 @@ export default function Dashboard() {
     try {
       setData(await getDashboard());
     } catch {
-      setError("We could not load the dashboard. Check your connection and try again.");
+      const msg = "We could not load the dashboard. Check your connection and try again.";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setLoading(false);
     }

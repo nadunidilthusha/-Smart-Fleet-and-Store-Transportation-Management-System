@@ -4,6 +4,7 @@ import { CheckCircle2, ClipboardList, Clock, Pencil, Plus, XCircle } from "lucid
 import { getBookings, updateBookingStatus } from "../api/bookingApi";
 import { getStores } from "../api/storeApi";
 import { formatNumber, formatShortDateTime } from "../utils/formatters";
+import notify from "../utils/notify";
 import BookingDrawer from "../components/booking/BookingDrawer";
 import { PriorityTag, StatusDot } from "../components/booking/BookingParts";
 
@@ -75,7 +76,9 @@ export default function Bookings() {
       setData(result);
       setStores(Array.isArray(storeList) ? storeList : []);
     } catch {
-      setError("We could not load the bookings. Check your connection and try again.");
+      const msg = "We could not load the bookings. Check your connection and try again.";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setLoading(false);
     }
