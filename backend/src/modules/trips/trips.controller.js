@@ -53,3 +53,9 @@ export const update = asyncHandler(async (req, res) => {
 
   res.json(trip);
 });
+
+// DELETE /api/trips/:id (Drafts only)
+export const remove = asyncHandler(async (req, res) => {
+  const result = await service.deleteDraftTrip(req.params.id);
+  res.json(result);
+});

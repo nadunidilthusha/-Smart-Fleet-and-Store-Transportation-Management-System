@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Trip from "./trips.model.js";
 import Vehicle from "../vehicles/vehicles.model.js";
 import Booking from "../bookings/bookings.model.js";
@@ -8,6 +9,29 @@ import { notifyStore } from "../notifications/notifications.service.js";
 // Business logic and database access for trips lives here.
 
 export const ACTIVE_TRIP_STATUSES = ["Scheduled", "In transit", "Delayed"];
+
+// Generate collision-proof Trip IDs (TR-0001, TR-0002, ...) using the counters collection
+async function getNextTripCode() {
+  const counters = mongoose.connection.collection("counters");
+
+  // Ensure the counter is at least the highest existing TR-xxxx code in the trips collection
+  const existing = await Trip.find({ code: /^TR-\d+$/ }).select("code").lean();
+  const maxNum = existing.reduce((max, t) => {
+    const n = parseInt(String(t.code).replace("TR-", ""), 10);
+    return Number.isNaN(n) ? max : Math.max(max, n);
+  }, 0);
+
+  await counters.updateOne({ _id: "trip" }, { $max: { seq: maxNum } }, { upsert: true });
+
+  const res = await counters.findOneAndUpdate(
+    { _id: "trip" },
+    { $inc: { seq: 1 } },
+    { returnDocument: "after", upsert: true }
+  );
+
+  const nextSeq = res?.seq ?? res?.value?.seq ?? maxNum + 1;
+  return `TR-${String(nextSeq).padStart(4, "0")}`;
+}
 
 export async function hasActiveTrip(vehicleId, { session = null } = {}) {
   return Boolean(await Trip.exists({ vehicle: vehicleId, status: { $in: ACTIVE_TRIP_STATUSES } }).session(session));
@@ -114,7 +138,7 @@ export async function releaseBookingFromTrips({ bookingId, session = null }) {
 }
 
 /* =====================================================================
-   NEW FUNCTIONS: For Admin Trip Creation, Drafts & Store Views
+   ADMIN TRIP CREATION, DRAFTS & STORE VIEWS
    ===================================================================== */
 
 export async function createTrip(payload) {
@@ -131,6 +155,35 @@ export async function createTrip(payload) {
 
   // 2. Find Bookings
   const bookingDocs = bookings.length > 0 ? await Booking.find({ code: { $in: bookings } }) : [];
+
+  // 2b. Prevent double-booking the same order on two active trips
+  if (!isDraft && bookingDocs.length > 0) {
+    const bookingIds = bookingDocs.map((b) => b._id);
+    const conflictFilter = {
+      status: { $in: [...ACTIVE_TRIP_STATUSES, "Completed"] },
+      bookings: { $in: bookingIds },
+    };
+    if (draftCode) conflictFilter.code = { $ne: draftCode };
+
+    const conflictingTrips = await Trip.find(conflictFilter)
+      .select("code bookings")
+      .populate("bookings", "code")
+      .lean();
+
+    if (conflictingTrips.length > 0) {
+      const selectedSet = new Set(bookings);
+      const alreadyAssigned = [
+        ...new Set(
+          conflictingTrips.flatMap((t) =>
+            (t.bookings ?? []).map((b) => b?.code).filter((c) => c && selectedSet.has(c))
+          )
+        ),
+      ];
+      throw ApiError.conflict(
+        `Booking(s) ${alreadyAssigned.join(", ")} are already allocated to another trip.`
+      );
+    }
+  }
 
   // 3. Map Stops (skip empty stops if saving a partial draft)
   const validStops = stops.filter((s) => s.storeName);
@@ -175,9 +228,8 @@ export async function createTrip(payload) {
     trip.nextStop = validStops[0]?.storeName || "Stop 1";
     await trip.save();
   } else {
-    // Generate Code & create new trip
-    const tripCount = await Trip.countDocuments();
-    const code = `TR-${String(tripCount + 1).padStart(4, "0")}`;
+    // Generate atomic Trip Code from counters collection
+    const code = await getNextTripCode();
 
     trip = await Trip.create({
       code,
@@ -218,6 +270,16 @@ export async function createTrip(payload) {
   }
 
   return trip;
+}
+
+export async function deleteDraftTrip(code) {
+  const trip = await Trip.findOne({ code });
+  if (!trip) throw ApiError.notFound("Draft trip not found");
+  if (trip.status !== "Draft") {
+    throw ApiError.badRequest("Only draft trips can be deleted.");
+  }
+  await Trip.deleteOne({ _id: trip._id });
+  return { deleted: true, code };
 }
 
 export async function getStoreTrips(user) {
@@ -266,7 +328,7 @@ export async function completeStoreTrip(tripCode, user) {
 
   // 2. Update Trip Status
   trip.status = "Completed";
-  trip.stops = trip.stops.map((stop) => ({ ...stop, status: "Completed" })); // Mark all stops completed
+  trip.stops = trip.stops.map((stop) => ({ ...stop, status: "Completed" }));
   await trip.save();
 
   // 3. Update Bookings inside this trip to 'Completed'

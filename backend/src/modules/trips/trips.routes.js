@@ -9,5 +9,6 @@ router.get("/", controller.list);                              // GET   /api/tri
 router.post("/", controller.create);                           // POST  /api/trips   trip planner saves a plan
 router.get("/:id", controller.getOne);                         // GET   /api/trips/:id
 router.patch("/:id", controller.update);                       // PATCH /api/trips/:id   status, override, reassign
+router.delete("/:id", controller.remove);
 
 export default router;
