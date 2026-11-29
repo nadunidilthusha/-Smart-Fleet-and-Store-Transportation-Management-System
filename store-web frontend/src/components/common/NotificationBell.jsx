@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import { Bell, Check } from "lucide-react";
 import { getNotifications, markNotificationRead, markAllNotificationsRead } from "../../api/notificationApi";
 import { formatShortDateTime } from "../../utils/formatters";
 import notify from "../../utils/notify";
 
 export default function NotificationBell() {
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
@@ -63,6 +65,25 @@ export default function NotificationBell() {
     }
   };
 
+  const handleNotificationClick = async (notification) => {
+    if (!notification.read) {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notification.id ? { ...n, read: true } : n))
+      );
+      try {
+        await markNotificationRead(notification.id);
+      } catch (err) {
+        console.error("Failed to mark notification read", err);
+      }
+    }
+
+    setIsOpen(false);
+
+    if (notification.link) {
+      navigate(notification.link);
+    }
+  };
+
   const handleMarkAllRead = async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     try {
@@ -85,8 +106,8 @@ export default function NotificationBell() {
       >
         <Bell size={17} strokeWidth={1.6} />
         {unreadCount > 0 && (
-          <span className="absolute right-1.5 top-1.5 grid h-4 w-4 place-items-center rounded-full border-2 border-white bg-bad text-[10px] font-bold text-white">
-            {unreadCount}
+          <span className="absolute right-1 top-1 grid h-4 min-w-[16px] place-items-center rounded-full border-2 border-white bg-bad px-1 text-[10px] font-bold text-white">
+            {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}
       </button>
@@ -96,7 +117,7 @@ export default function NotificationBell() {
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <h3 className="text-sm font-semibold">Notifications</h3>
             {unreadCount > 0 && (
-              <button onClick={handleMarkAllRead} className="text-xs text-brand hover:underline">
+              <button type="button" onClick={handleMarkAllRead} className="text-xs text-brand hover:underline">
                 Mark all as read
               </button>
             )}
@@ -109,7 +130,8 @@ export default function NotificationBell() {
               notifications.map((n) => (
                 <div
                   key={n.id}
-                  className={`flex gap-3 border-b border-line p-4 last:border-0 hover:bg-slate-50 ${!n.read ? "bg-blue-50/30" : ""}`}
+                  onClick={() => handleNotificationClick(n)}
+                  className={`flex cursor-pointer gap-3 border-b border-line p-4 last:border-0 hover:bg-slate-50 ${!n.read ? "bg-blue-50/30" : ""}`}
                 >
                   <div className="mt-0.5">
                     <span className={`block h-2 w-2 rounded-full ${!n.read ? "bg-brand" : "bg-transparent"}`} />
@@ -121,6 +143,7 @@ export default function NotificationBell() {
                   </div>
                   {!n.read && (
                     <button
+                      type="button"
                       onClick={(e) => handleMarkRead(n.id, e)}
                       className="mt-0.5 shrink-0 text-mute hover:text-brand"
                       title="Mark as read"
