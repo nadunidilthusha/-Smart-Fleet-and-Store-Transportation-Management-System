@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatNumber, formatShortDateTime } from "../../utils/formatters";
+import notify from "../../utils/notify";
 import { PriorityTag, StatusDot, VehicleHint } from "./BookingParts";
 
 const ROW = "grid grid-cols-[110px_1fr] gap-3 py-1 text-sm";
@@ -18,19 +19,30 @@ export default function BookingDrawer({ booking, onClose, onDecide }) {
 
   const decide = async (status) => {
     if (status !== "Approved" && !comment.trim()) {
-      setError("Add a comment to the store before you reject or request changes.");
+      const msg = "Add a comment to the store before you reject or request changes.";
+      setError(msg);
+      notify.warning(msg);
       return;
     }
     setBusy(true);
     setError("");
+    const toastId = notify.loading(
+      status === "Approved" ? "Approving booking…" : status === "Rejected" ? "Rejecting booking…" : "Requesting changes…"
+    );
     try {
       await onDecide(booking, status, comment.trim());
+      notify.dismiss(toastId);
+      if (status === "Approved") notify.success(`Booking ${booking.id} approved.`);
+      else if (status === "Rejected") notify.success(`Booking ${booking.id} rejected.`);
+      else notify.success(`Changes requested for booking ${booking.id}.`);
     } catch (err) {
       const message =
         err?.response?.data?.message ||
         err?.response?.data?.error ||
         "We could not save this decision. Try again.";
       setError(message);
+      notify.dismiss(toastId);
+      notify.error(message);
       setBusy(false);
     }
   };

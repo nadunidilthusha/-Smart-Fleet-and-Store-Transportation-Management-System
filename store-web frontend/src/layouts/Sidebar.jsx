@@ -12,6 +12,7 @@ import {
 import useAuth from "../hooks/useAuth";
 import { APP_NAME, NAV_GROUPS } from "../utils/constants";
 import { getInitials } from "../utils/formatters";
+import notify from "../utils/notify";
 import { ROLE_LABELS } from "../utils/roles";
 
 const ICONS = {
@@ -35,6 +36,7 @@ export default function Sidebar() {
   // End the session and return to the store login page
   const handleLogout = () => {
     logout();
+    notify.info("You have been signed out.");
     navigate("/login", { replace: true });
   };
 

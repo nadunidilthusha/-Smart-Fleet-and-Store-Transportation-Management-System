@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Bell, Check } from "lucide-react";
 import { getNotifications, markNotificationRead, markAllNotificationsRead } from "../../api/notificationApi";
 import { formatShortDateTime } from "../../utils/formatters";
+import notify from "../../utils/notify";
 
 export default function NotificationBell() {
   const [notifications, setNotifications] = useState([]);
@@ -57,6 +58,8 @@ export default function NotificationBell() {
       await markNotificationRead(id);
     } catch (err) {
       console.error("Failed to mark notification read", err);
+      notify.error("Could not mark notification as read.");
+      fetchAlerts();
     }
   };
 
@@ -64,8 +67,11 @@ export default function NotificationBell() {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     try {
       await markAllNotificationsRead();
+      notify.success("All notifications marked as read.");
     } catch (err) {
       console.error("Failed to mark all notifications read", err);
+      notify.error("Could not mark all notifications as read.");
+      fetchAlerts();
     }
   };
 

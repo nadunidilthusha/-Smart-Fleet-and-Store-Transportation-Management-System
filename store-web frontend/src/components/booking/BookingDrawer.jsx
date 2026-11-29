@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CANCELLABLE_STATUSES, EDITABLE_STATUSES } from "../../api/bookingApi";
 import { formatNumber, formatShortDateTime } from "../../utils/formatters";
+import notify from "../../utils/notify";
 import { StatusDot } from "./BookingParts";
 
 const FLOW = ["Vehicle assigned", "Loaded and departed", "Delivered", "Receipt confirmed"];
@@ -57,7 +58,9 @@ export default function BookingDrawer({ booking, onClose, onEdit, onCancel }) {
     try {
       await onCancel(booking);
     } catch {
-      setError("We could not cancel this booking. Try again.");
+      const msg = "We could not cancel this booking. Try again.";
+      setError(msg);
+      notify.error(msg);
       setBusy(false);
     }
   };

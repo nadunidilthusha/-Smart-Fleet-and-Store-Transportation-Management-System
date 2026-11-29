@@ -14,6 +14,7 @@ import BasicStoreInformation from "./BasicStoreInformation";
 import ManagerContactDetails from "./ManagerContactDetails";
 import StorageCapacityThresholds from "./StorageCapacityThresholds";
 import AssignedFleetVehicles from "./AssignedFleetVehicles";
+import notify from "../../utils/notify";
 import { validateStoreForm } from "./FormValidation";
 
 // Empty form for a new store; the store code is filled with the next free code from the backend
@@ -211,22 +212,24 @@ export default function AddStore() {
     setErrors(nextErrors);
 
     if (Object.keys(nextErrors).length > 0) {
+      notify.warning("Please fix the highlighted fields.");
       formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
 
     setIsSubmitting(true);
+    const toastId = notify.loading(asDraft ? "Saving draft…" : isEdit ? "Updating store…" : "Adding store…");
     try {
       // Persist through storeApi (POST /stores, or PATCH /stores/:id when editing)
       if (isEdit) await updateStore(editId, formData, { asDraft });
       else await createStore(formData, { asDraft });
-      setSubmitSuccess(
-        asDraft
-          ? "Draft saved. You can continue configuring this store later."
-          : isEdit
-            ? "Store updated successfully."
-            : "Store added successfully. It is now available on the Stores list."
-      );
+      const successMsg = asDraft
+        ? "Draft saved. You can continue configuring this store later."
+        : isEdit
+          ? "Store updated successfully."
+          : "Store added successfully. It is now available on the Stores list.";
+      notify.dismiss(toastId);
+      notify.success(successMsg);
       if (!asDraft) {
         // Give the user a moment to see success, then return to the list
         setTimeout(() => navigate("/stores"), 700);
@@ -235,6 +238,8 @@ export default function AddStore() {
       // Show the server message plus any per-field validation errors it returned
       const { message, fieldErrors } = parseStoreError(err, "Unable to save store.");
       setErrors({ ...fieldErrors, form: message });
+      notify.dismiss(toastId);
+      notify.error(message);
       formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     } finally {
       setIsSubmitting(false);

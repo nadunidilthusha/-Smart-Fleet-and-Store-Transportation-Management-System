@@ -17,6 +17,7 @@ import {
 import useAuth from "../hooks/useAuth";
 import { APP_NAME, NAV_GROUPS } from "../utils/constants";
 import { getInitials } from "../utils/formatters";
+import notify from "../utils/notify";
 import { ROLE_LABELS } from "../utils/roles";
 
 const ICONS = {
@@ -85,7 +86,10 @@ export default function Sidebar() {
         </div>
         <button
           type="button"
-          onClick={logout}
+          onClick={() => {
+            notify.info("You have been signed out.");
+            logout();
+          }}
           aria-label="Sign out"
           title="Sign out"
           className="ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-md text-[#9db2d3] hover:bg-side-hover hover:text-white"

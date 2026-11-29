@@ -4,6 +4,7 @@ import { Plus, Search } from "lucide-react";
 import { BOOKING_STATUSES, cancelBooking, getBookings } from "../api/bookingApi";
 import useAuth from "../hooks/useAuth";
 import { formatNumber, formatShortDateTime } from "../utils/formatters";
+import notify from "../utils/notify";
 import BookingDrawer from "../components/booking/BookingDrawer";
 import { DirectionTag, StatusDot, UrgentTag, getDirection, shortStore } from "../components/booking/BookingParts";
 
@@ -52,7 +53,9 @@ export default function Bookings() {
     try {
       setBookings(await getBookings());
     } catch {
-      setError("We could not load your bookings. Check your connection and try again.");
+      const msg = "We could not load your bookings. Check your connection and try again.";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setLoading(false);
     }
@@ -95,6 +98,7 @@ export default function Bookings() {
     await cancelBooking(booking.id);
     await load();
     setParam("booking", "");
+    notify.success(`Booking ${booking.id} cancelled.`);
   };
 
   return (

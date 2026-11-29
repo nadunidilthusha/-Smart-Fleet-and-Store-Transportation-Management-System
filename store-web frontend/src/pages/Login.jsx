@@ -13,6 +13,7 @@ import {
 import { getStoreOptions, loginRequest } from "../api/authApi";
 import useAuth from "../hooks/useAuth";
 import { APP_NAME } from "../utils/constants";
+import notify from "../utils/notify";
 
 const fieldWrap =
   "flex h-11 items-center gap-2.5 rounded-lg border border-line bg-slate-50 px-3 transition focus-within:border-brand focus-within:bg-white focus-within:ring-2 focus-within:ring-brand/20";
@@ -47,7 +48,10 @@ export default function Login() {
         }
       })
       .catch(() => {
-        if (active) setError("Unable to load store locations.");
+        if (active) {
+          setError("Unable to load store locations.");
+          notify.error("Unable to load store locations.");
+        }
       });
     return () => {
       active = false;
@@ -66,15 +70,26 @@ export default function Login() {
     event.preventDefault();
     setError("");
     setInfo("");
+
+    if (!identity.trim() || !password) {
+      const msg = "Enter your work email or employee ID and password.";
+      setError(msg);
+      notify.warning(msg);
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
       const result = await loginRequest({ storeId, identity, password });
       login({ ...result, remember });
+      notify.success("Signed in successfully.");
       const redirectTo = location.state?.from?.pathname || "/dashboard";
       navigate(redirectTo, { replace: true });
     } catch (err) {
-      setError(err?.message || "Unable to sign in.");
+      const msg = err?.message || "Unable to sign in.";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -82,7 +97,9 @@ export default function Login() {
 
   // SSO buttons are UI-only until identity providers are connected
   const handleSsoClick = (provider) => {
-    setInfo(`${provider} sign-in is not connected in this frontend build.`);
+    const msg = `${provider} sign-in is not connected in this frontend build.`;
+    setInfo(msg);
+    notify.info(msg);
   };
 
   return (
@@ -172,9 +189,11 @@ export default function Login() {
               </label>
               <button
                 type="button"
-                onClick={() =>
-                  setInfo("Password resets are handled by your Store Admin in this build.")
-                }
+                onClick={() => {
+                  const msg = "Password resets are handled by your Store Admin in this build.";
+                  setInfo(msg);
+                  notify.info(msg);
+                }}
                 className="text-sm font-medium text-brand hover:underline"
               >
                 Forgot password?
@@ -260,9 +279,11 @@ export default function Login() {
         Need access or credentials?{" "}
         <button
           type="button"
-          onClick={() =>
-            setInfo("Ask your Store Admin to assign a store account for this location.")
-          }
+          onClick={() => {
+            const msg = "Ask your Store Admin to assign a store account for this location.";
+            setInfo(msg);
+            notify.info(msg);
+          }}
           className="font-medium text-brand hover:underline"
         >
           Contact Store Admin

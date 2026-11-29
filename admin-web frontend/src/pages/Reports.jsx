@@ -5,7 +5,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -20,6 +19,7 @@ import {
 import { getReport, getReportOptions, parseReportError, recordReportExport } from "../api/reportApi";
 import { downloadCsv } from "../utils/exportCsv";
 import { formatNumber, formatShortDateTime } from "../utils/formatters";
+import notify from "../utils/notify";
 import { ROLE_LABELS } from "../utils/roles";
 
 const CARD = "min-w-0 rounded-xl border border-line bg-white";
@@ -671,7 +671,6 @@ export default function Reports() {
   const [page, setPage] = useState(1);
   const [printRows, setPrintRows] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState(null);
 
   const [reload, setReload] = useState(0); // bumped by "Try again"
@@ -700,7 +699,9 @@ export default function Reports() {
     try {
       setOptions(await getReportOptions());
     } catch (err) {
-      setError(parseReportError(err));
+      const message = parseReportError(err);
+      setError(message);
+      notify.error(message);
       setLoading(false);
     }
   }, []);
@@ -737,7 +738,10 @@ export default function Reports() {
         if (id === requestId.current) setData(res);
       })
       .catch((err) => {
-        if (id === requestId.current) setError(parseReportError(err));
+        if (id !== requestId.current) return;
+        const message = parseReportError(err);
+        setError(message);
+        notify.error(message);
       })
       .finally(() => {
         if (id === requestId.current) setLoading(false);
@@ -807,24 +811,24 @@ export default function Reports() {
     return all;
   };
 
-  const showNotice = (text) => {
-    setNotice(text);
-    setTimeout(() => setNotice(""), 4000);
-  };
-
   // Download every row of the open report (not just the current page)
   const exportCsv = async () => {
     setBusy(true);
+    const toastId = notify.loading("Preparing CSV export…");
     try {
       const all = await fetchAllRows();
       const head = report.columns.map((c) => c.label);
       const lines = all.map((r) => report.columns.map((c) => (c.csv ? c.csv(r) : r[c.key])));
       const file = `${tab}_report_${dayKey(new Date())}.csv`;
       downloadCsv(file, head, lines);
-      showNotice(`Export ready. ${file} downloaded (${formatNumber(all.length)} rows).`);
+      notify.dismiss(toastId);
+      notify.success(`Export ready. ${file} downloaded (${formatNumber(all.length)} rows).`);
       recordReportExport(tab, all.length).catch(() => {}); // the audit note is best effort
     } catch (err) {
-      setError(parseReportError(err, "We could not export this report."));
+      const message = parseReportError(err, "We could not export this report.");
+      setError(message);
+      notify.dismiss(toastId);
+      notify.error(message);
     } finally {
       setBusy(false);
     }
@@ -833,8 +837,11 @@ export default function Reports() {
   // Show every row, open the print dialog, then go back to paging
   const print = async () => {
     setBusy(true);
+    const toastId = notify.loading("Preparing print view…");
     try {
       setPrintRows(await fetchAllRows());
+      notify.dismiss(toastId);
+      notify.success("Print view ready.");
       setTimeout(() => {
         window.print();
         setPrintRows(null);
@@ -842,7 +849,10 @@ export default function Reports() {
       }, 200);
       recordReportExport(tab, total).catch(() => {});
     } catch (err) {
-      setError(parseReportError(err, "We could not prepare this report for printing."));
+      const message = parseReportError(err, "We could not prepare this report for printing.");
+      setError(message);
+      notify.dismiss(toastId);
+      notify.error(message);
       setBusy(false);
     }
   };
@@ -875,12 +885,6 @@ export default function Reports() {
           </button>
         </div>
       </div>
-
-      {notice && (
-        <div className="mb-4 flex items-center gap-2 rounded-md border border-green-200 bg-green-50 px-4 py-2.5 text-[13px] text-ok print:hidden" role="status">
-          <CheckCircle2 size={15} /> {notice}
-        </div>
-      )}
 
       {error && (
         <div className={`${CARD} mb-4 p-6 text-center`}>

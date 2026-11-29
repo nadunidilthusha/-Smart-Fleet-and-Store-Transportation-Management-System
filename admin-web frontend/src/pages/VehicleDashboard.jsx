@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { deleteVehicle, getVehicles, parseApiError } from "../api/vehicleApi";
+import notify from "../utils/notify";
 
 // Status tab keys used for filtering the vehicle table
 const STATUS_TABS = ["All", "Available", "In Use", "Maintenance", "Inactive"];
@@ -37,10 +38,9 @@ export default function VehicleDashboard() {
   const [vehicles, setVehicles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  // Vehicle awaiting delete confirmation, the id being deleted, and the success/error banner
+  // Vehicle awaiting delete confirmation and the id being deleted
   const [vehicleToDelete, setVehicleToDelete] = useState(null);
   const [deletingId, setDeletingId] = useState("");
-  const [notice, setNotice] = useState(null);
   // Active status tab controlling which vehicles appear in the table
   const [activeTab, setActiveTab] = useState("All");
   // Free-text search across ID, plate, and driver
@@ -56,7 +56,9 @@ export default function VehicleDashboard() {
       const data = await getVehicles();
       setVehicles(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(parseApiError(err, "Unable to load vehicles.").message);
+      const message = parseApiError(err, "Unable to load vehicles.").message;
+      setError(message);
+      notify.error(message);
       setVehicles([]);
     } finally {
       setLoading(false);
@@ -74,11 +76,11 @@ export default function VehicleDashboard() {
     setDeletingId(id);
     try {
       const result = await deleteVehicle(id);
-      setNotice({ type: "success", message: result?.message || `Vehicle ${id} deleted successfully.` });
+      notify.success(result?.message || `Vehicle ${id} deleted successfully.`);
       setVehicleToDelete(null);
       await loadVehicles();
     } catch (err) {
-      setNotice({ type: "error", message: parseApiError(err, "Unable to delete this vehicle.").message });
+      notify.error(parseApiError(err, "Unable to delete this vehicle.").message);
       setVehicleToDelete(null);
     } finally {
       setDeletingId("");
@@ -226,23 +228,6 @@ export default function VehicleDashboard() {
 
   return (
     <div className="flex min-h-full flex-col">
-      {/* Result of the last delete attempt */}
-      {notice && (
-        <div
-          role="status"
-          className={`mb-4 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
-            notice.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-700"
-          }`}
-        >
-          <span>{notice.message}</span>
-          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message" className="font-semibold">
-            ×
-          </button>
-        </div>
-      )}
-
       {/* Summary metric cards */}
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {summaryCards.map((card) => (

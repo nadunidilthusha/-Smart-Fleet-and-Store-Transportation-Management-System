@@ -8,6 +8,7 @@ import {
   parseApiError,
   updateVehicle,
 } from "../../api/vehicleApi";
+import notify from "../../utils/notify";
 import BasicVehicleDetails from "./BasicVehicleDetails";
 import AssignmentAndInitialStatus from "./AssignmentAndInitialStatus";
 import MaintenanceAndRegistration from "./MaintenanceAndRegistration";
@@ -166,22 +167,24 @@ export default function AddVehicle() {
     setErrors(nextErrors);
 
     if (Object.keys(nextErrors).length > 0) {
+      notify.warning("Please fix the highlighted fields.");
       formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
 
     setIsSubmitting(true);
+    const toastId = notify.loading(asDraft ? "Saving draft…" : isEdit ? "Updating vehicle…" : "Adding vehicle…");
     try {
       // Persist through vehicleApi (POST /vehicles, or PATCH /vehicles/:id when editing)
       if (isEdit) await updateVehicle(editId, formData, { asDraft });
       else await createVehicle(formData, { asDraft });
-      setSubmitSuccess(
-        asDraft
-          ? "Draft saved. You can continue editing this vehicle later."
-          : isEdit
-            ? "Vehicle updated successfully."
-            : "Vehicle added successfully. It is now available on the Vehicles list."
-      );
+      const successMsg = asDraft
+        ? "Draft saved. You can continue editing this vehicle later."
+        : isEdit
+          ? "Vehicle updated successfully."
+          : "Vehicle added successfully. It is now available on the Vehicles list.";
+      notify.dismiss(toastId);
+      notify.success(successMsg);
       if (!asDraft) {
         if (!isEdit) setFormData(INITIAL_FORM);
         // Give the user a moment to see success, then return to the list
@@ -191,6 +194,8 @@ export default function AddVehicle() {
       // Show the server message plus any per-field validation errors it returned
       const { message, fieldErrors } = parseApiError(err, "Unable to save vehicle.");
       setErrors({ ...fieldErrors, form: message });
+      notify.dismiss(toastId);
+      notify.error(message);
       // A driver may have just gone on a trip: refresh availability so the dropdown is up to date
       if (fieldErrors.assignedDriver) loadFormOptions();
       formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });

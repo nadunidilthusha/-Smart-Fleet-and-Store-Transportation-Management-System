@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  CheckCircle2,
   Eye,
   EyeOff,
   Pencil,
@@ -17,6 +16,7 @@ import useAuth from "../hooks/useAuth";
 import { createUser, getUsers, parseUserError, updateUser } from "../api/userApi";
 import { getStores } from "../api/storeApi";
 import { formatShortDateTime, getInitials } from "../utils/formatters";
+import notify from "../utils/notify";
 import { ROLE_LABELS, ROLES } from "../utils/roles";
 
 const CARD = "rounded-xl border border-line bg-white";
@@ -162,7 +162,10 @@ function UserDrawer({ user, stores, currentUserId, activeAdmins, onClose, onSave
   const handleSubmit = async (event) => {
     event.preventDefault();
     setFormError("");
-    if (!validate()) return;
+    if (!validate()) {
+      notify.warning("Please fix the highlighted fields.");
+      return;
+    }
 
     const storeId = showStore && form.storeId ? form.storeId : null;
     const email = form.email.trim().toLowerCase();
@@ -192,6 +195,7 @@ function UserDrawer({ user, stores, currentUserId, activeAdmins, onClose, onSave
 
       if (Object.keys(patch).length === 0) {
         setFormError("There are no changes to save.");
+        notify.warning("There are no changes to save.");
         setBusy(false);
         return;
       }
@@ -200,7 +204,9 @@ function UserDrawer({ user, stores, currentUserId, activeAdmins, onClose, onSave
     } catch (error) {
       const { message, fieldErrors } = parseUserError(error, "We could not save this user.");
       setErrors(fieldErrors);
-      setFormError(Object.keys(fieldErrors).length ? "Check the highlighted fields." : message);
+      const formMsg = Object.keys(fieldErrors).length ? "Check the highlighted fields." : message;
+      setFormError(formMsg);
+      notify.error(formMsg);
       setBusy(false);
     }
   };
@@ -407,7 +413,6 @@ export default function Users() {
   const [confirm, setConfirm] = useState(null); // { user, next }
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState("");
-  const [toast, setToast] = useState("");
 
   // silent = refresh the list in the background after a save, without hiding the table
   const load = useCallback(async ({ silent = false } = {}) => {
@@ -418,7 +423,9 @@ export default function Users() {
       setUsers(Array.isArray(userList) ? userList : []);
       setStores(Array.isArray(storeList) ? storeList : []);
     } catch (err) {
-      setError(parseUserError(err, "We could not load users.").message);
+      const message = parseUserError(err, "We could not load users.").message;
+      setError(message);
+      notify.error(message);
     } finally {
       setLoading(false);
     }
@@ -427,12 +434,6 @@ export default function Users() {
   useEffect(() => {
     load();
   }, [load]);
-
-  useEffect(() => {
-    if (!toast) return undefined;
-    const timer = setTimeout(() => setToast(""), 3500);
-    return () => clearTimeout(timer);
-  }, [toast]);
 
   const storeName = useCallback(
     (u) => {
@@ -467,7 +468,7 @@ export default function Users() {
 
   const handleSaved = (message) => {
     setDrawer(null);
-    setToast(message);
+    notify.success(message);
     load({ silent: true });
   };
 
@@ -484,11 +485,13 @@ export default function Users() {
     setConfirmError("");
     try {
       await updateUser(confirm.user.id, { status: confirm.next });
-      setToast(`${confirm.user.name} was ${confirm.next === "Inactive" ? "deactivated" : "activated"}.`);
+      notify.success(`${confirm.user.name} was ${confirm.next === "Inactive" ? "deactivated" : "activated"}.`);
       setConfirm(null);
       load({ silent: true });
     } catch (err) {
-      setConfirmError(parseUserError(err, "We could not change the status.").message);
+      const message = parseUserError(err, "We could not change the status.").message;
+      setConfirmError(message);
+      notify.error(message);
     } finally {
       setConfirmBusy(false);
     }
@@ -677,13 +680,6 @@ export default function Users() {
           onCancel={() => setConfirm(null)}
           onConfirm={runConfirm}
         />
-      )}
-
-      {toast && (
-        <div role="status" className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-md bg-ink px-4 py-2.5 text-[13px] text-white shadow-lg">
-          <CheckCircle2 size={15} className="text-green-400" />
-          {toast}
-        </div>
       )}
     </div>
   );

@@ -5,7 +5,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -19,6 +18,7 @@ import { getAuditFilters, getAuditLog, getAuditLogs, parseAuditError, recordAudi
 import { ROLE_LABELS } from "../utils/roles";
 import { getInitials } from "../utils/formatters";
 import { downloadCsv } from "../utils/exportCsv";
+import notify from "../utils/notify";
 
 const CARD = "min-w-0 rounded-xl border border-line bg-white";
 const TH = "whitespace-nowrap bg-slate-50 px-4 py-2.5 text-left text-[13px] font-medium text-mute";
@@ -285,7 +285,6 @@ export default function AuditLog() {
   const [sort, setSort] = useState({ key: "ts", dir: -1 });
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null);
-  const [notice, setNotice] = useState("");
 
   // Search text sent to the backend, only updated after the user stops typing
   const [search, setSearch] = useState(deepQuery || globalQuery);
@@ -322,7 +321,10 @@ export default function AuditLog() {
       const result = await getAuditLogs({ ...criteria, page, limit: PAGE_SIZE });
       if (id === requestId.current) setData(result);
     } catch (err) {
-      if (id === requestId.current) setError(parseAuditError(err));
+      if (id !== requestId.current) return;
+      const message = parseAuditError(err);
+      setError(message);
+      notify.error(message);
     } finally {
       if (id === requestId.current) setLoading(false);
     }
@@ -395,7 +397,7 @@ export default function AuditLog() {
   const [exporting, setExporting] = useState(false);
   const exportCsv = async () => {
     setExporting(true);
-    setNotice("");
+    const toastId = notify.loading("Preparing audit export…");
     try {
       const all = [];
       for (let next = 1; next <= EXPORT_MAX_PAGES; next += 1) {
@@ -404,8 +406,8 @@ export default function AuditLog() {
         if (all.length >= result.total || result.entries.length === 0) break;
       }
       exportAuditCsv(`audit-history_${dayKey(new Date())}.csv`, all);
-      setNotice(`Export ready. ${all.length} audit entries exported.`);
-      setTimeout(() => setNotice(""), 4000);
+      notify.dismiss(toastId);
+      notify.success(`Export ready. ${all.length} audit entries exported.`);
       try {
         await recordAuditExport(all.length);
         load();
@@ -414,7 +416,10 @@ export default function AuditLog() {
         // The file is already downloaded, so a logging failure should not block the user
       }
     } catch (err) {
-      setError(parseAuditError(err, "We could not export the audit history. Try again."));
+      const message = parseAuditError(err, "We could not export the audit history. Try again.");
+      setError(message);
+      notify.dismiss(toastId);
+      notify.error(message);
     } finally {
       setExporting(false);
     }
@@ -436,12 +441,6 @@ export default function AuditLog() {
           <Download size={15} strokeWidth={2} /> {exporting ? "Exporting…" : "Export CSV"}
         </button>
       </div>
-
-      {notice && (
-        <div className="mb-4 flex items-center gap-2 rounded-md border border-green-200 bg-green-50 px-4 py-2.5 text-[13px] text-ok" role="status">
-          <CheckCircle2 size={15} /> {notice}
-        </div>
-      )}
 
       {error && (
         <div className={`${CARD} p-6 text-center`}>

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, ArrowRight } from 'lucide-react';
 import apiClient from '../api/apiClient';
+import notify from '../utils/notify';
 
 export default function TripProgressList() {
   const navigate = useNavigate();
@@ -32,6 +33,7 @@ export default function TripProgressList() {
       })
       .catch(err => {
         console.error("Failed to load store trips", err);
+        notify.error(err?.response?.data?.message || 'Failed to load trips. Please try again.');
         setLoading(false);
       });
   }, []);

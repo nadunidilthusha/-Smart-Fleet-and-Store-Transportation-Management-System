@@ -12,6 +12,7 @@ import { getStores } from "../../api/storeApi";
 import BasicItemIdentification from "./BasicItemIdentification";
 import PhysicalSpecsStockLevels from "./PhysicalSpecsStockLevels";
 import StatusHandlingRequirements from "./StatusHandlingRequirements";
+import notify from "../../utils/notify";
 import { validateItemForm } from "./FormValidation";
 
 // Empty form for a new item; the item code is filled with the next free code from the backend
@@ -178,22 +179,24 @@ export default function AddItem() {
     setErrors(nextErrors);
 
     if (Object.keys(nextErrors).length > 0) {
+      notify.warning("Please fix the highlighted fields.");
       formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
 
     setIsSubmitting(true);
+    const toastId = notify.loading(asDraft ? "Saving draft…" : isEdit ? "Updating item…" : "Adding item…");
     try {
       // Persist through itemApi (POST /items, or PATCH /items/:id when editing)
       if (isEdit) await updateItem(editId, formData, { asDraft });
       else await createItem(formData, { asDraft });
-      setSubmitSuccess(
-        asDraft
-          ? "Draft saved. You can continue configuring this item later."
-          : isEdit
-            ? "Item updated successfully."
-            : "Item added successfully. It is now available on the Items catalog."
-      );
+      const successMsg = asDraft
+        ? "Draft saved. You can continue configuring this item later."
+        : isEdit
+          ? "Item updated successfully."
+          : "Item added successfully. It is now available on the Items catalog.";
+      notify.dismiss(toastId);
+      notify.success(successMsg);
       if (!asDraft) {
         // Give the user a moment to see success, then return to the list
         setTimeout(() => navigate("/items"), 700);
@@ -202,6 +205,8 @@ export default function AddItem() {
       // Show the server message plus any per-field validation errors it returned
       const { message, fieldErrors } = parseItemError(err, "Unable to save item.");
       setErrors({ ...fieldErrors, form: message });
+      notify.dismiss(toastId);
+      notify.error(message);
       formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     } finally {
       setIsSubmitting(false);

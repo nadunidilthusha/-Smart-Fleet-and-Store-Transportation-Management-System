@@ -4,6 +4,7 @@ import { AlertCircle, Eye, EyeOff, Truck } from "lucide-react";
 import useAuth from "../hooks/useAuth";
 import { loginErrorMessage, loginRequest } from "../api/authApi";
 import { APP_FULL_NAME, APP_NAME } from "../utils/constants";
+import notify from "../utils/notify";
 import { ROLES } from "../utils/roles";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -39,20 +40,28 @@ export default function Login() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setFormError("");
-    if (!validate()) return;
+    if (!validate()) {
+      notify.warning("Please enter a valid email and password.");
+      return;
+    }
 
     setBusy(true);
     try {
       const result = await loginRequest({ email, password });
       // This portal is for administrators only
       if (result.user?.role !== ROLES.SYSTEM_ADMIN) {
-        setFormError("This account cannot use the admin portal. Use the store portal instead.");
+        const msg = "This account cannot use the admin portal. Use the store portal instead.";
+        setFormError(msg);
+        notify.error(msg);
         setBusy(false);
         return;
       }
       login(result); // the redirect happens on the next render
+      notify.success("Signed in successfully.");
     } catch (error) {
-      setFormError(loginErrorMessage(error));
+      const msg = loginErrorMessage(error);
+      setFormError(msg);
+      notify.error(msg);
       setPassword("");
       setBusy(false);
     }
