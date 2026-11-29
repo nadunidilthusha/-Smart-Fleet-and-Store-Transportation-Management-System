@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import apiClient from "../api/apiClient";
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -31,6 +31,8 @@ const Schedule = () => {
   const [storeSlots, setStoreSlots] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const dateInputRef = useRef(null);
 
   // Covers full store operating window (06:00 - 20:00)
   const hours = [
@@ -188,6 +190,17 @@ const Schedule = () => {
     setCurrentDateObj(new Date(y, m - 1, d));
   };
 
+  const handleOpenDatePicker = () => {
+    const input = dateInputRef.current;
+    if (!input) return;
+    if (typeof input.showPicker === "function") {
+      input.showPicker();
+    } else {
+      input.focus();
+      input.click();
+    }
+  };
+
   const formattedDate = currentDateObj.toLocaleDateString("en-GB", {
     weekday: "short",
     day: "numeric",
@@ -244,22 +257,30 @@ const Schedule = () => {
           <div className="flex items-center gap-3 relative">
             <div className="flex items-center bg-white border border-gray-300 rounded-md shadow-sm">
               <button
+                type="button"
                 onClick={handlePrevDay}
                 className="px-3 py-1.5 text-gray-500 hover:bg-gray-50 border-r border-gray-200 text-sm font-bold"
               >
                 &lt;
               </button>
-              <label className="relative px-4 py-1.5 text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50">
+              <button
+                type="button"
+                onClick={handleOpenDatePicker}
+                className="relative px-4 py-1.5 text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50"
+              >
                 <span>{formattedDate}</span>
                 <input
+                  ref={dateInputRef}
                   type="date"
                   value={toLocalDateStr(currentDateObj)}
                   onChange={handleDateInputChange}
                   aria-label="Select schedule date"
-                  className="absolute inset-0 opacity-0 cursor-pointer"
+                  tabIndex={-1}
+                  className="absolute inset-0 opacity-0 pointer-events-none"
                 />
-              </label>
+              </button>
               <button
+                type="button"
                 onClick={handleNextDay}
                 className="px-3 py-1.5 text-gray-500 hover:bg-gray-50 border-l border-gray-200 text-sm font-bold"
               >
@@ -269,6 +290,7 @@ const Schedule = () => {
 
             <div className="relative">
               <button
+                type="button"
                 onClick={() => setIsFilterOpen(!isFilterOpen)}
                 className="flex items-center gap-2 px-3 py-1.5 bg-white border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50 shadow-sm"
               >
@@ -278,6 +300,7 @@ const Schedule = () => {
                 <div className="absolute right-0 mt-2 w-48 bg-white border border-gray-200 rounded-md shadow-lg z-20 py-1">
                   {["All", "On Trip / Active", "Planned / Pending", "Completed"].map((filterName) => (
                     <button
+                      type="button"
                       key={filterName}
                       onClick={() => {
                         setSelectedFilter(filterName);
@@ -304,6 +327,7 @@ const Schedule = () => {
           <div className="px-6 py-3 border-b border-gray-200 flex flex-wrap justify-between items-center gap-4">
             <div className="flex gap-6">
               <button
+                type="button"
                 onClick={() => setActiveTab("vehicles")}
                 className={`pb-2 text-sm font-medium transition-colors border-b-2 -mb-3.5 ${
                   activeTab === "vehicles" ? "border-blue-600 text-blue-600" : "border-transparent text-gray-500"
@@ -312,6 +336,7 @@ const Schedule = () => {
                 Vehicle Schedules
               </button>
               <button
+                type="button"
                 onClick={() => setActiveTab("stores")}
                 className={`pb-2 text-sm font-medium transition-colors border-b-2 -mb-3.5 ${
                   activeTab === "stores" ? "border-blue-600 text-blue-600" : "border-transparent text-gray-500"
