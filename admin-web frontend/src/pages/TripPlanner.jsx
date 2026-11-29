@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import OverrideModal from '../components/trip/OverrideModal';
 import { createTrip } from '../api/tripApi';
@@ -32,14 +32,18 @@ const createInitialStops = () => [
   { id: 2, type: 'Delivery', location: '', selectedBookings: [] },
 ];
 
+const ALLOCATED_TRIP_STATUSES = new Set(['Scheduled', 'In transit', 'Delayed', 'Completed']);
+
 const TripPlanner = () => {
   const navigate = useNavigate();
+  const containerRef = useRef(null);
   const [searchParams] = useSearchParams();
   const initialDraftCode = searchParams.get('draft') || '';
 
   const [draftCode, setDraftCode] = useState(initialDraftCode);
   const [savingDraft, setSavingDraft] = useState(false);
-  const [toastMsg, setToastMsg] = useState(null); // { text, code }
+  const [submitting, setSubmitting] = useState(false);
+  const [toastMsg, setToastMsg] = useState(null); // { type, text, code }
   const [confirmAction, setConfirmAction] = useState(null); // 'reset' | 'cancel' | null
 
   const [isOverrideModalOpen, setIsOverrideModalOpen] = useState(false);
@@ -64,18 +68,51 @@ const TripPlanner = () => {
 
   const [stops, setStops] = useState(createInitialStops);
 
-  // Fetch real data (and existing draft if resuming from Trip History -> Drafts)
+  const showToast = (toast, { scrollTop = false } = {}) => {
+    setToastMsg(toast);
+    if (scrollTop) {
+      containerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  // Fetch real bookings, vehicles, active trips (to prevent double-booking), and optional draft
   useEffect(() => {
-    const requests = [getBookings(), getVehicles()];
+    const requests = [
+      getBookings(),
+      getVehicles(),
+      apiClient.get('/trips').then((r) => r.data).catch(() => []),
+    ];
     if (initialDraftCode) {
       requests.push(apiClient.get(`/trips/${encodeURIComponent(initialDraftCode)}`).then((r) => r.data));
     }
 
     Promise.all(requests)
-      .then(([bookingRes, vehicleRes, draftTrip]) => {
-        // 1. Format Approved Bookings with requestedFor date/time
+      .then(([bookingRes, vehicleRes, existingTrips, draftTrip]) => {
+        // Collect booking codes already allocated to an active/completed trip
+        const allocatedBookingCodes = new Set();
+        (existingTrips || []).forEach((t) => {
+          if (!ALLOCATED_TRIP_STATUSES.has(t.status)) return;
+          (t.bookings ?? []).forEach((b) => {
+            const code = typeof b === 'string' ? b : b?.code;
+            if (code) allocatedBookingCodes.add(code);
+          });
+        });
+
+        const draftBookingCodes = draftTrip
+          ? (draftTrip.bookings ?? [])
+              .map((b) => (typeof b === 'string' ? b : b?.code))
+              .filter(Boolean)
+          : [];
+
+        // 1. Format Approved, unallocated Bookings (keeping bookings from current draft if resuming)
         const formattedBookings = (bookingRes.bookings || bookingRes)
-          .filter((b) => b.status === 'Approved')
+          .filter((b) => {
+            if (b.status !== 'Approved') return false;
+            if (draftBookingCodes.includes(b.id) && !allocatedBookingCodes.has(b.id)) return true;
+            if (allocatedBookingCodes.has(b.id)) return false;
+            if (b.vehicle || b.vehiclePlate) return false;
+            return true;
+          })
           .map((b) => ({
             id: b.id,
             pickup: b.pickup,
@@ -116,10 +153,6 @@ const TripPlanner = () => {
             setAllocatedVehicle(draftTrip.vehicle.plate);
           }
 
-          const draftBookingCodes = (draftTrip.bookings ?? [])
-            .map((b) => (typeof b === 'string' ? b : b?.code))
-            .filter(Boolean);
-
           const sortedDraftStops = [...(draftTrip.stops ?? [])].sort(
             (a, b) => (a.sequence ?? 0) - (b.sequence ?? 0)
           );
@@ -153,7 +186,7 @@ const TripPlanner = () => {
             setStops(restoredStops);
           }
         } else {
-          // If today has no approved bookings, auto-select the earliest date that has one
+          // If today has no approved unallocated bookings, auto-select the earliest date that has one
           const todayStr = toLocalDateStr(new Date());
           const bookingDates = [...new Set(formattedBookings.map((b) => b.requestedDate).filter(Boolean))].sort();
           if (bookingDates.length > 0 && !bookingDates.includes(todayStr)) {
@@ -165,6 +198,7 @@ const TripPlanner = () => {
       })
       .catch((err) => {
         console.error('Failed to load data', err);
+        showToast({ type: 'error', text: 'Failed to load bookings or vehicles. Please refresh and try again.' });
         setLoading(false);
       });
   }, [initialDraftCode]);
@@ -177,14 +211,14 @@ const TripPlanner = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Auto-hide small draft saved message after 6 seconds
+  // Auto-hide toast banner after 6 seconds
   useEffect(() => {
     if (!toastMsg) return;
     const timer = setTimeout(() => setToastMsg(null), 6000);
     return () => clearTimeout(timer);
   }, [toastMsg]);
 
-  // Group counts of approved bookings by requestedDate for quick-select pills
+  // Group counts of available approved bookings by requestedDate for quick-select pills
   const availableDateCounts = useMemo(() => {
     const counts = {};
     dbBookings.forEach((b) => {
@@ -341,10 +375,10 @@ const TripPlanner = () => {
   const handleSaveDraft = async ({ navigateAfter = false } = {}) => {
     const filledStops = stops.filter((s) => s.location);
     if (filledStops.length === 0 && allSelectedIds.length === 0 && !allocatedVehicle) {
-      setToastMsg({
-        type: 'warning',
-        text: 'Select at least one stop location or booking before saving a draft.',
-      });
+      showToast(
+        { type: 'warning', text: 'Select at least one stop location or booking before saving a draft.' },
+        { scrollTop: true }
+      );
       return false;
     }
 
@@ -370,9 +404,11 @@ const TripPlanner = () => {
       setDraftCode(savedCode);
 
       if (navigateAfter) {
-        navigate('/trips');
+        navigate('/trips?tab=Drafts', {
+          state: { toast: { type: 'success', text: `Draft ${savedCode} saved.` } },
+        });
       } else {
-        setToastMsg({
+        showToast({
           type: 'success',
           code: savedCode,
           text: `Draft ${savedCode} saved. You can finish allocation anytime from Trip History → Drafts.`,
@@ -380,10 +416,10 @@ const TripPlanner = () => {
       }
       return true;
     } catch (err) {
-      setToastMsg({
-        type: 'error',
-        text: err.response?.data?.message || 'Could not save draft. Try again.',
-      });
+      showToast(
+        { type: 'error', text: err.response?.data?.message || 'Could not save draft. Try again.' },
+        { scrollTop: true }
+      );
       return false;
     } finally {
       setSavingDraft(false);
@@ -401,16 +437,28 @@ const TripPlanner = () => {
     setOnlyFitsLoad(false);
     setOpenDropdownId(null);
     setConfirmAction(null);
-    setToastMsg({ type: 'info', text: 'Trip planner form has been reset.' });
+    showToast({ type: 'info', text: 'Trip planner form has been reset.' });
   };
 
   const handleFinalConfirm = async () => {
-    if (!planDate || !planTime) return alert('Validation Error: Please select a dispatch date and time.');
-    if (stops.some((s) => !s.location)) return alert('Validation Error: Please select a location for all stops.');
-    if (stops.some((s) => s.type === 'Pickup' && s.selectedBookings.length === 0)) {
-      return alert('Validation Error: You have a Pickup stop with no bookings selected.');
+    if (!planDate || !planTime) {
+      return showToast({ type: 'error', text: 'Please select a dispatch date and departure time.' }, { scrollTop: true });
     }
-    if (!allocatedVehicle) return alert('Validation Error: Please allocate a vehicle or use Manual Override first.');
+    if (stops.some((s) => !s.location)) {
+      return showToast({ type: 'error', text: 'Please select a location for all stops.' }, { scrollTop: true });
+    }
+    if (stops.some((s) => s.type === 'Pickup' && s.selectedBookings.length === 0)) {
+      return showToast(
+        { type: 'error', text: 'Each Pickup stop must have at least one booking selected.' },
+        { scrollTop: true }
+      );
+    }
+    if (!allocatedVehicle) {
+      return showToast(
+        { type: 'error', text: 'Please allocate a vehicle (or use Force Allocate) before confirming.' },
+        { scrollTop: true }
+      );
+    }
 
     let runningInventory = 0;
     for (let stop of stops) {
@@ -426,14 +474,18 @@ const TripPlanner = () => {
         runningInventory -= drop;
       }
       if (runningInventory < 0) {
-        return alert('Validation Error: Route sequence invalid. Dropping off before pickup.');
+        return showToast(
+          { type: 'error', text: 'Route sequence invalid: a delivery stop appears before its pickup.' },
+          { scrollTop: true }
+        );
       }
     }
 
     const scheduledAt = new Date(`${planDate}T${planTime}:00`).toISOString();
+    setSubmitting(true);
 
     try {
-      await createTrip({
+      const created = await createTrip({
         isDraft: false,
         draftCode: draftCode || undefined,
         vehiclePlate: allocatedVehicle,
@@ -446,17 +498,30 @@ const TripPlanner = () => {
         load: totalWeight,
         scheduledAt,
       });
-      alert(`Success! Route confirmed for ${formatDatePill(planDate)} at ${planTime} with vehicle ${allocatedVehicle}.`);
-      navigate('/trips');
+
+      const codeText = created?.code ? ` (${created.code})` : '';
+      navigate('/trips', {
+        state: {
+          toast: {
+            type: 'success',
+            text: `Route confirmed${codeText} for ${formatDatePill(planDate)} at ${planTime} with vehicle ${allocatedVehicle}.`,
+          },
+        },
+      });
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to create trip.');
+      showToast(
+        { type: 'error', text: err.response?.data?.message || 'Failed to create trip. Try again.' },
+        { scrollTop: true }
+      );
+    } finally {
+      setSubmitting(false);
     }
   };
 
   if (loading) return <div className="p-10 text-center">Loading planner data...</div>;
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 bg-slate-50 p-6 overflow-auto">
+    <div ref={containerRef} className="flex-1 flex flex-col min-w-0 bg-slate-50 p-6 overflow-auto">
       <div className="flex justify-between items-start mb-4 gap-4">
         <div>
           <div className="text-xs text-gray-500 mb-1">
@@ -499,7 +564,7 @@ const TripPlanner = () => {
         </div>
       </div>
 
-      {/* Small Toast Message Banner for Draft Save / Reset Feedback */}
+      {/* Inline Toast Banner for Validation, Override, Draft Save & Reset Feedback */}
       {toastMsg && (
         <div
           className={`mb-4 flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm shadow-xs ${
@@ -514,7 +579,7 @@ const TripPlanner = () => {
         >
           <span className="font-medium">{toastMsg.text}</span>
           <div className="flex items-center gap-3 shrink-0">
-            {toastMsg.type === 'success' && (
+            {toastMsg.type === 'success' && toastMsg.code && (
               <button
                 type="button"
                 onClick={() => navigate('/trips?tab=Drafts')}
@@ -574,7 +639,7 @@ const TripPlanner = () => {
           </label>
         </div>
 
-        {/* Quick-jump pills for dates that have approved bookings */}
+        {/* Quick-jump pills for dates that have approved unallocated bookings */}
         {availableDateCounts.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs text-gray-500 mr-1">Dates with orders:</span>
@@ -752,8 +817,8 @@ const TripPlanner = () => {
                                 {selectableBookings.length === 0 ? (
                                   <div className="p-4 text-xs text-gray-500 text-center">
                                     {filterByDate
-                                      ? `No approved bookings from this store on ${formatDatePill(planDate)}.`
-                                      : 'No approved bookings from this location.'}
+                                      ? `No unallocated approved bookings from this store on ${formatDatePill(planDate)}.`
+                                      : 'No unallocated approved bookings from this location.'}
                                   </div>
                                 ) : (
                                   selectableBookings.map((b) => (
@@ -1007,14 +1072,15 @@ const TripPlanner = () => {
 
               <button
                 type="button"
+                disabled={submitting}
                 onClick={handleFinalConfirm}
-                className={`px-8 py-2.5 rounded-md text-sm font-bold shadow-md transition-colors w-full ${
+                className={`px-8 py-2.5 rounded-md text-sm font-bold shadow-md transition-colors w-full disabled:opacity-60 ${
                   allocatedVehicle
                     ? 'bg-blue-600 hover:bg-blue-700 text-white'
                     : 'bg-gray-300 text-gray-500 cursor-not-allowed'
                 }`}
               >
-                Confirm Route &amp; Dispatch
+                {submitting ? 'Confirming...' : 'Confirm Route & Dispatch'}
               </button>
             </div>
           </div>
@@ -1081,8 +1147,14 @@ const TripPlanner = () => {
         onClose={() => setIsOverrideModalOpen(false)}
         onConfirm={(reason) => {
           setAllocatedVehicle(overrideVehicleData.id);
-          alert(`Override logged. Reason: "${reason}"`);
           setIsOverrideModalOpen(false);
+          showToast(
+            {
+              type: 'warning',
+              text: `Override logged for ${overrideVehicleData.id} — Reason: "${reason}".`,
+            },
+            { scrollTop: true }
+          );
         }}
         vehicle={overrideVehicleData}
       />

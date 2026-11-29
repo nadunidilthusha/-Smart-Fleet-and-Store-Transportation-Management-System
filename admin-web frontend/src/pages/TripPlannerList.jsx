@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus } from 'lucide-react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Plus, Trash2 } from 'lucide-react';
 import apiClient from '../api/apiClient';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -32,12 +32,31 @@ const TABS = ['All', 'Scheduled', 'In transit', 'Completed', 'Drafts'];
 
 const TripPlannerList = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const initialTab = TABS.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'All';
 
   const [activeTab, setActiveTab] = useState(initialTab);
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [toastMsg, setToastMsg] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null); // draft trip code awaiting confirmation
+  const [deleting, setDeleting] = useState(false);
+
+  // Pick up toast passed from TripPlanner on redirect (e.g. after dispatch or save draft)
+  useEffect(() => {
+    if (location.state?.toast) {
+      setToastMsg(location.state.toast);
+      navigate(location.pathname + location.search, { replace: true, state: {} });
+    }
+  }, [location, navigate]);
+
+  // Auto-hide toast after 6 seconds
+  useEffect(() => {
+    if (!toastMsg) return;
+    const timer = setTimeout(() => setToastMsg(null), 6000);
+    return () => clearTimeout(timer);
+  }, [toastMsg]);
 
   const fetchTrips = () => {
     apiClient
@@ -74,6 +93,7 @@ const TripPlannerList = () => {
       })
       .catch((err) => {
         console.error('Failed to load trips', err);
+        setToastMsg({ type: 'error', text: 'Could not load trips. Please refresh and try again.' });
         setLoading(false);
       });
   };
@@ -86,9 +106,33 @@ const TripPlannerList = () => {
   const handleStatusChange = async (tripId, newStatus) => {
     try {
       await apiClient.patch(`/trips/${tripId}`, { status: newStatus });
+      setToastMsg({ type: 'success', text: `Trip ${tripId} status updated to ${newStatus}.` });
       fetchTrips();
     } catch (err) {
-      alert('Failed to update status');
+      setToastMsg({
+        type: 'error',
+        text: err.response?.data?.message || `Failed to update status for ${tripId}.`,
+      });
+    }
+  };
+
+  // Delete Draft Function (after confirmation)
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiClient.delete(`/trips/${encodeURIComponent(deleteTarget)}`);
+      setToastMsg({ type: 'success', text: `Draft ${deleteTarget} has been deleted.` });
+      setDeleteTarget(null);
+      fetchTrips();
+    } catch (err) {
+      setToastMsg({
+        type: 'error',
+        text: err.response?.data?.message || `Could not delete draft ${deleteTarget}.`,
+      });
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -105,7 +149,7 @@ const TripPlannerList = () => {
 
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-slate-50 p-6 overflow-auto">
-      <div className="mb-6 flex items-start justify-between gap-4">
+      <div className="mb-5 flex items-start justify-between gap-4">
         <div>
           <div className="text-xs text-gray-500 mb-1">Operations / Trips</div>
           <h1 className="text-2xl font-bold text-gray-900">Trip History</h1>
@@ -119,6 +163,28 @@ const TripPlannerList = () => {
           <Plus size={15} strokeWidth={2} /> Create Trip Plan
         </button>
       </div>
+
+      {/* Inline Toast Banner */}
+      {toastMsg && (
+        <div
+          className={`mb-4 flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm shadow-xs ${
+            toastMsg.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : toastMsg.type === 'error'
+              ? 'border-red-200 bg-red-50 text-red-700'
+              : 'border-blue-200 bg-blue-50 text-blue-800'
+          }`}
+        >
+          <span className="font-medium">{toastMsg.text}</span>
+          <button
+            type="button"
+            onClick={() => setToastMsg(null)}
+            className="text-xs font-semibold opacity-70 hover:opacity-100 shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col">
         <div className="flex gap-5 border-b border-gray-200 px-5 pt-2">
@@ -238,6 +304,14 @@ const TripPlannerList = () => {
                         >
                           Continue
                         </button>
+                        <button
+                          type="button"
+                          title={`Delete draft ${trip.id}`}
+                          onClick={() => setDeleteTarget(trip.id)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[12px] font-semibold bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 transition-colors"
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
                       </div>
                     ) : (
                       <select
@@ -272,6 +346,37 @@ const TripPlannerList = () => {
           </table>
         </div>
       </div>
+
+      {/* Delete Draft Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl border border-gray-200">
+            <h3 className="text-lg font-bold text-gray-900">Delete Draft {deleteTarget}?</h3>
+            <p className="mt-2 text-sm text-gray-600">
+              This will permanently remove draft <span className="font-semibold text-gray-800">{deleteTarget}</span>.
+              Its bookings will remain untouched and available for future trip planning.
+            </p>
+            <div className="mt-6 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-md border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-md bg-red-600 hover:bg-red-700 text-sm font-semibold text-white disabled:opacity-60"
+              >
+                {deleting ? 'Deleting...' : 'Yes, Delete Draft'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
