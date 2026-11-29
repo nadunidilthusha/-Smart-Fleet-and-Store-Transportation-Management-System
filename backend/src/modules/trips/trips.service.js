@@ -1,23 +1,42 @@
+import mongoose from "mongoose";
 import Trip from "./trips.model.js";
 import Vehicle from "../vehicles/vehicles.model.js";
 import Booking from "../bookings/bookings.model.js";
 import Store from "../stores/stores.model.js";
 import ApiError from "../../utils/ApiError.js";
+import { notifyStore } from "../notifications/notifications.service.js";
 
 // Business logic and database access for trips lives here.
-// Controllers call these functions. Keep req and res out of this file.
-// TODO: queries and business rules for trips
 
-// A trip keeps its vehicle and driver busy until it is Completed ("Unallocated" trips have no vehicle yet)
 export const ACTIVE_TRIP_STATUSES = ["Scheduled", "In transit", "Delayed"];
 
-// Does this vehicle (Mongo _id) have a trip that has not completed yet?
+// Generate collision-proof Trip IDs (TR-0001, TR-0002, ...) using the counters collection
+async function getNextTripCode() {
+  const counters = mongoose.connection.collection("counters");
+
+  // Ensure the counter is at least the highest existing TR-xxxx code in the trips collection
+  const existing = await Trip.find({ code: /^TR-\d+$/ }).select("code").lean();
+  const maxNum = existing.reduce((max, t) => {
+    const n = parseInt(String(t.code).replace("TR-", ""), 10);
+    return Number.isNaN(n) ? max : Math.max(max, n);
+  }, 0);
+
+  await counters.updateOne({ _id: "trip" }, { $max: { seq: maxNum } }, { upsert: true });
+
+  const res = await counters.findOneAndUpdate(
+    { _id: "trip" },
+    { $inc: { seq: 1 } },
+    { returnDocument: "after", upsert: true }
+  );
+
+  const nextSeq = res?.seq ?? res?.value?.seq ?? maxNum + 1;
+  return `TR-${String(nextSeq).padStart(4, "0")}`;
+}
+
 export async function hasActiveTrip(vehicleId, { session = null } = {}) {
   return Boolean(await Trip.exists({ vehicle: vehicleId, status: { $in: ACTIVE_TRIP_STATUSES } }).session(session));
 }
 
-// Driver ids (e.g. "DRV-042") that are on an active trip. A driver is assigned to a vehicle, so a driver
-// is busy while the vehicle they drive has an active trip. Completing the trip frees them automatically.
 export async function getBusyDriverIds({ excludeTripId } = {}) {
   const filter = { status: { $in: ACTIVE_TRIP_STATUSES }, vehicle: { $ne: null } };
   if (excludeTripId) filter._id = { $ne: excludeTripId };
@@ -27,7 +46,6 @@ export async function getBusyDriverIds({ excludeTripId } = {}) {
   return new Set(vehicles.map((vehicle) => vehicle.driverDetails?.id).filter(Boolean));
 }
 
-// Use when a trip is created or its vehicle changes: the vehicle's driver must not already be on another active trip
 export async function assertDriverFreeForTrip(vehicleId, options) {
   const vehicle = await Vehicle.findById(vehicleId).select("driverDetails.id driverDetails.name");
   const driverId = vehicle?.driverDetails?.id;
@@ -37,21 +55,11 @@ export async function assertDriverFreeForTrip(vehicleId, options) {
   }
 }
 
-/* =====================================================================
-   Trip revalidation: keeps load, route, vehicle and driver correct when a booking
-   (or its goods confirmation) is cancelled. Always call it inside runInTransaction.
-   ===================================================================== */
-
-// Bookings that stay on a trip. Cancelled, rejected and draft bookings no longer belong to it.
-const LIVE_BOOKING_STATUSES = ["Approved", "Completed"];
-
-// "1,200 units" or "3,500 kg" -> { value: 1200, unit: "units" }
 export function parseCapacity(text) {
   const value = Number(String(text ?? "").replace(/[^\d.]/g, "")) || 0;
   return { value, unit: /kg/i.test(String(text ?? "")) ? "kg" : "units" };
 }
 
-// Trip load: how full the vehicle is, in percent (same meaning as Trip.load). Kilogram vehicles use item weights when every item has one.
 export function calculateLoad(bookings, capacityText) {
   const { value, unit } = parseCapacity(capacityText);
   if (!value) return 0;
@@ -61,7 +69,6 @@ export function calculateLoad(bookings, capacityText) {
   return Math.round((used / value) * 100);
 }
 
-// A vehicle goes back to Available when no active trip and no approved booking still holds it (Maintenance and Inactive are never touched)
 export async function releaseVehicleIfIdle(vehicleId, { session = null } = {}) {
   if (!vehicleId) return false;
   if (await hasActiveTrip(vehicleId, { session })) return false;
@@ -70,30 +77,26 @@ export async function releaseVehicleIfIdle(vehicleId, { session = null } = {}) {
   return result.modifiedCount > 0;
 }
 
-// Recalculate one trip from the bookings it still carries: load, stops and route, and release the vehicle and driver when nothing is left
 export async function revalidateTrip(tripId, { session = null } = {}) {
   const trip = await Trip.findById(tripId).session(session);
   if (!trip) return null;
   const vehicleBefore = trip.vehicle ? String(trip.vehicle) : null;
   const loadBefore = trip.load;
 
-  const bookings = await Booking.find({ _id: { $in: trip.bookings }, status: { $in: LIVE_BOOKING_STATUSES } })
+  const bookings = await Booking.find({ _id: { $in: trip.bookings }, status: { $in: ["Approved", "Completed"] } })
     .select("pickup destination status items")
     .populate("items.item", "weightKg")
     .session(session)
     .lean();
-  const carrying = bookings.filter((b) => b.status === "Approved"); // delivered bookings no longer fill the vehicle
+  const carrying = bookings.filter((b) => b.status === "Approved");
 
-  // Drop bookings that were cancelled or removed from the trip
   trip.bookings = trip.bookings.filter((id) => bookings.some((b) => String(b._id) === String(id)));
 
-  // Load is recalculated against the capacity of the vehicle that is still assigned
   const vehicle = trip.vehicle ? await Vehicle.findById(trip.vehicle).select("capacity").session(session).lean() : null;
   trip.load = vehicle ? calculateLoad(carrying, vehicle.capacity) : 0;
 
   const notStarted = ["Scheduled", "Unallocated"].includes(trip.status);
   if (bookings.length === 0) {
-    // Nothing left to carry: a trip that has not left yet gives back its route, vehicle and driver
     if (notStarted) {
       trip.stops = [];
       trip.route = "";
@@ -102,11 +105,9 @@ export async function revalidateTrip(tripId, { session = null } = {}) {
       trip.status = "Unallocated";
     }
   } else {
-    // Route: remove pending stops that no remaining booking picks up from or delivers to; visited stops stay
     const needed = new Set(bookings.flatMap((b) => [String(b.pickup), String(b.destination)]));
     const kept = trip.stops.filter((stop) => stop.status !== "Pending" || needed.has(String(stop.store)));
     if (kept.length !== trip.stops.length) {
-      // Reuse the wording of the existing route text when it lines up with the stops, otherwise use store names
       const labels = String(trip.route ?? "").split("→").map((s) => s.trim());
       if (labels.length === trip.stops.length) {
         trip.route = trip.stops.map((stop, i) => (kept.includes(stop) ? labels[i] : null)).filter(Boolean).join(" → ");
@@ -120,18 +121,13 @@ export async function revalidateTrip(tripId, { session = null } = {}) {
 
   await trip.save({ session });
   const vehicleReleased = vehicleBefore ? await releaseVehicleIfIdle(vehicleBefore, { session }) : false;
-
   return { code: trip.code, loadBefore, load: trip.load, status: trip.status, stops: trip.stops.length, vehicleReleased };
 }
 
-// Take a cancelled booking off every active trip, free its vehicle and driver, and revalidate each trip it was on
 export async function releaseBookingFromTrips({ bookingId, session = null }) {
   const booking = await Booking.findById(bookingId).select("vehicle").session(session).lean();
   const trips = await Trip.find({ bookings: bookingId, status: { $in: ACTIVE_TRIP_STATUSES } }).select("_id").session(session).lean();
-
-  // The booking itself no longer holds a vehicle or driver
   await Booking.updateOne({ _id: bookingId }, { $unset: { vehicle: 1, driver: 1 } }, { session });
-
   const results = [];
   for (const { _id } of trips) {
     await Trip.updateOne({ _id }, { $pull: { bookings: bookingId } }, { session });
@@ -139,4 +135,211 @@ export async function releaseBookingFromTrips({ bookingId, session = null }) {
   }
   await releaseVehicleIfIdle(booking?.vehicle, { session });
   return results.filter(Boolean);
+}
+
+/* =====================================================================
+   ADMIN TRIP CREATION, DRAFTS & STORE VIEWS
+   ===================================================================== */
+
+export async function createTrip(payload) {
+  const { vehiclePlate, bookings = [], stops = [], load = 0, scheduledAt, isDraft = false, draftCode } = payload;
+
+  // 1. Find Vehicle (optional when saving as Draft)
+  let vehicle = null;
+  if (vehiclePlate) {
+    vehicle = await Vehicle.findOne({ plate: vehiclePlate });
+    if (!vehicle) throw ApiError.notFound("Vehicle not found");
+  } else if (!isDraft) {
+    throw ApiError.badRequest("Vehicle is required to schedule a trip");
+  }
+
+  // 2. Find Bookings
+  const bookingDocs = bookings.length > 0 ? await Booking.find({ code: { $in: bookings } }) : [];
+
+  // 2b. Prevent double-booking the same order on two active trips
+  if (!isDraft && bookingDocs.length > 0) {
+    const bookingIds = bookingDocs.map((b) => b._id);
+    const conflictFilter = {
+      status: { $in: [...ACTIVE_TRIP_STATUSES, "Completed"] },
+      bookings: { $in: bookingIds },
+    };
+    if (draftCode) conflictFilter.code = { $ne: draftCode };
+
+    const conflictingTrips = await Trip.find(conflictFilter)
+      .select("code bookings")
+      .populate("bookings", "code")
+      .lean();
+
+    if (conflictingTrips.length > 0) {
+      const selectedSet = new Set(bookings);
+      const alreadyAssigned = [
+        ...new Set(
+          conflictingTrips.flatMap((t) =>
+            (t.bookings ?? []).map((b) => b?.code).filter((c) => c && selectedSet.has(c))
+          )
+        ),
+      ];
+      throw ApiError.conflict(
+        `Booking(s) ${alreadyAssigned.join(", ")} are already allocated to another trip.`
+      );
+    }
+  }
+
+  // 3. Map Stops (skip empty stops if saving a partial draft)
+  const validStops = stops.filter((s) => s.storeName);
+  const storeNames = validStops.map((s) => s.storeName);
+  const storeDocs = storeNames.length > 0 ? await Store.find({ name: { $in: storeNames } }) : [];
+
+  const formattedStops = validStops.map((stop, index) => {
+    const store = storeDocs.find((s) => s.name === stop.storeName);
+    if (!store) throw ApiError.badRequest(`Store not found: ${stop.storeName}`);
+    return {
+      store: store._id,
+      sequence: stop.sequence ?? index + 1,
+      status: !isDraft && index === 0 ? "Arrived" : "Pending",
+      type: stop.type,
+    };
+  });
+
+  // Generate Route string e.g. "Main Store → Ja-Ela"
+  const routeString = validStops.map((s) => s.storeName).join(" → ");
+
+  // Parse scheduledAt safely if provided
+  const parsedScheduledAt = scheduledAt ? new Date(scheduledAt) : null;
+  const validScheduledAt =
+    parsedScheduledAt && !Number.isNaN(parsedScheduledAt.getTime()) ? parsedScheduledAt : undefined;
+
+  const targetStatus = isDraft ? "Draft" : "Scheduled";
+
+  let trip;
+  if (draftCode) {
+    // Update existing draft (either keep as Draft or promote to Scheduled)
+    trip = await Trip.findOne({ code: draftCode });
+    if (!trip) throw ApiError.notFound("Draft trip not found");
+
+    trip.route = routeString;
+    trip.vehicle = vehicle ? vehicle._id : undefined;
+    trip.driver = vehicle ? vehicle.driver : undefined;
+    trip.bookings = bookingDocs.map((b) => b._id);
+    trip.stops = formattedStops;
+    trip.load = load;
+    trip.scheduledAt = validScheduledAt;
+    trip.status = targetStatus;
+    trip.nextStop = validStops[0]?.storeName || "Stop 1";
+    await trip.save();
+  } else {
+    // Generate atomic Trip Code from counters collection
+    const code = await getNextTripCode();
+
+    trip = await Trip.create({
+      code,
+      route: routeString,
+      vehicle: vehicle ? vehicle._id : undefined,
+      driver: vehicle ? vehicle.driver : undefined,
+      bookings: bookingDocs.map((b) => b._id),
+      stops: formattedStops,
+      load,
+      scheduledAt: validScheduledAt,
+      status: targetStatus,
+      nextStop: validStops[0]?.storeName || "Stop 1",
+    });
+  }
+
+  // Only lock bookings and notify stores when actually dispatched (not for Drafts)
+  if (!isDraft && vehicle) {
+    if (bookingDocs.length > 0) {
+      await Booking.updateMany(
+        { _id: { $in: bookingDocs.map((b) => b._id) } },
+        { $set: { vehicle: vehicle._id, driver: vehicle.driver } }
+      );
+    }
+
+    const uniqueStoreIds = [...new Set(formattedStops.map((s) => String(s.store)))];
+    await Promise.all(
+      uniqueStoreIds.map((storeId) =>
+        notifyStore({
+          storeId,
+          type: "trip",
+          severity: "info",
+          title: "New trip scheduled",
+          message: `Trip ${trip.code} (${routeString}) has been scheduled with vehicle ${vehicle.plate}.`,
+          link: `/trip-progress/${trip.code}`,
+        })
+      )
+    );
+  }
+
+  return trip;
+}
+
+export async function deleteDraftTrip(code) {
+  const trip = await Trip.findOne({ code });
+  if (!trip) throw ApiError.notFound("Draft trip not found");
+  if (trip.status !== "Draft") {
+    throw ApiError.badRequest("Only draft trips can be deleted.");
+  }
+  await Trip.deleteOne({ _id: trip._id });
+  return { deleted: true, code };
+}
+
+export async function getStoreTrips(user) {
+  if (!user.storeId) throw ApiError.forbidden("No store assigned");
+
+  // Hide unfinished admin Drafts from the Store portal
+  const trips = await Trip.find({ "stops.store": user.storeId, status: { $ne: "Draft" } })
+    .populate("vehicle", "plate type")
+    .populate("driver", "name")
+    .populate("stops.store", "name")
+    .populate("bookings", "code")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  return trips.map((trip) => ({
+    code: trip.code,
+    status: trip.status,
+    scheduledAt: trip.scheduledAt || null,
+    nextStop: trip.nextStop || "Calculating...",
+    vehicle: trip.vehicle,
+    stops: trip.stops,
+    bookings: trip.bookings,
+  }));
+}
+
+export async function getOneStoreTrip(code, user) {
+  if (!user.storeId) throw ApiError.forbidden("No store assigned");
+
+  const trip = await Trip.findOne({ code, "stops.store": user.storeId, status: { $ne: "Draft" } })
+    .populate("vehicle", "plate type")
+    .populate("driver", "name")
+    .populate("stops.store", "name")
+    .populate("bookings", "code")
+    .lean();
+
+  if (!trip) throw ApiError.notFound("Trip not found");
+  return trip;
+}
+
+export async function completeStoreTrip(tripCode, user) {
+  if (!user.storeId) throw ApiError.forbidden("No store assigned");
+
+  // 1. Find the trip
+  const trip = await Trip.findOne({ code: tripCode, "stops.store": user.storeId });
+  if (!trip) throw ApiError.notFound("Trip not found");
+
+  // 2. Update Trip Status
+  trip.status = "Completed";
+  trip.stops = trip.stops.map((stop) => ({ ...stop, status: "Completed" }));
+  await trip.save();
+
+  // 3. Update Bookings inside this trip to 'Completed'
+  if (trip.bookings && trip.bookings.length > 0) {
+    await Booking.updateMany({ _id: { $in: trip.bookings } }, { $set: { status: "Completed" } });
+  }
+
+  // 4. Free up the vehicle
+  if (trip.vehicle) {
+    await releaseVehicleIfIdle(trip.vehicle);
+  }
+
+  return trip;
 }
