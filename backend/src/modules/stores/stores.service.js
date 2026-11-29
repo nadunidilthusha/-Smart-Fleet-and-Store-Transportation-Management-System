@@ -3,6 +3,9 @@ import Vehicle from "../vehicles/vehicles.model.js";
 import Booking from "../bookings/bookings.model.js";
 import User from "../users/users.model.js";
 import Item from "../items/items.model.js";
+import Trip from "../trips/trips.model.js";
+import LoadingSlot from "../schedule/schedule.model.js";
+import GoodsConfirmation from "../confirmation/confirmation.model.js";
 import ApiError from "../../utils/ApiError.js";
 import runInTransaction from "../../utils/transaction.js";
 
@@ -194,17 +197,23 @@ export async function deleteStore(code) {
   const store = await Store.findOne({ code });
   if (!store) throw ApiError.notFound("Store not found");
 
-  const [vehicles, bookings, users, items] = await Promise.all([
+  const [vehicles, bookings, users, items, trips, slots, confirmations] = await Promise.all([
     Vehicle.countDocuments({ hub: store._id }),
     Booking.countDocuments({ $or: [{ pickup: store._id }, { destination: store._id }] }),
     User.countDocuments({ store: store._id }),
     Item.countDocuments({ store: store._id }),
+    Trip.countDocuments({ "stops.store": store._id }),
+    LoadingSlot.countDocuments({ store: store._id }),
+    GoodsConfirmation.countDocuments({ $or: [{ store: store._id }, { pickupStore: store._id }] }),
   ]);
   const inUse = [
     [vehicles, "vehicle"],
     [bookings, "booking"],
     [users, "user"],
     [items, "item"],
+    [trips, "trip"],
+    [slots, "loading slot"],
+    [confirmations, "goods confirmation"],
   ]
     .filter(([count]) => count > 0)
     .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`);

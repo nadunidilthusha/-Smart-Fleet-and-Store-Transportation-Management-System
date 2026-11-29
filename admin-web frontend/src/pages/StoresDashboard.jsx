@@ -52,6 +52,14 @@ export default function StoresDashboard() {
   const [details, setDetails] = useState(null);
   const [detailsError, setDetailsError] = useState("");
 
+  const canAttemptDelete = (store) => {
+    if (store.vehicles > 0) {
+      notify.error(`${store.code} cannot be deleted while vehicles are still assigned.`);
+      return false;
+    }
+    return true;
+  };
+
   // Load store master records whenever the dashboard mounts
   const loadStores = useCallback(async () => {
     setLoading(true);
@@ -516,6 +524,7 @@ export default function StoresDashboard() {
                               className="block w-full px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                               onClick={() => {
                                 setOpenMenu(null);
+                                if (!canAttemptDelete(store)) return;
                                 setStoreToDelete(store);
                               }}
                             >

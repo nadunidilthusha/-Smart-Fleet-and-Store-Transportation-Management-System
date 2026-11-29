@@ -164,6 +164,10 @@ export default function AddVehicle() {
   // Shared submit pipeline for draft and full add actions
   const submitForm = async ({ asDraft }) => {
     const nextErrors = validateVehicleForm(formData, { asDraft });
+    const selectedDriver = driverOptions.find((driver) => driver.value === formData.assignedDriver);
+    if (!asDraft && selectedDriver?.disabled) {
+      nextErrors.assignedDriver = `${selectedDriver.name || "Selected driver"} is already assigned to another active vehicle.`;
+    }
     setErrors(nextErrors);
 
     if (Object.keys(nextErrors).length > 0) {
