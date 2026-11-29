@@ -13,8 +13,17 @@ export const isNonNegativeNumber = (value) => {
 // Validate that a date string is present and parseable
 export const isValidDate = (value) => {
   if (!isRequired(value)) return false;
-  const parsed = new Date(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return false;
+  const parsed = new Date(`${value}T00:00:00`);
   return !Number.isNaN(parsed.getTime());
+};
+
+export const isFutureOrToday = (value) => {
+  if (!isValidDate(value)) return false;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const selected = new Date(`${value}T00:00:00`);
+  return selected.getTime() >= today.getTime();
 };
 
 // Validate uploaded document list has at least one accepted file
@@ -57,6 +66,8 @@ export const validateVehicleForm = (formData, { asDraft = false } = {}) => {
     }
     if (!isValidDate(formData.revenueLicenseExpiry)) {
       errors.revenueLicenseExpiry = "Revenue license expiry is required.";
+    } else if (!isFutureOrToday(formData.revenueLicenseExpiry)) {
+      errors.revenueLicenseExpiry = "Revenue license expiry cannot be in the past.";
     }
     if (!isNonNegativeNumber(formData.nextServiceDueKm)) {
       errors.nextServiceDueKm = "Enter the next service due mileage.";

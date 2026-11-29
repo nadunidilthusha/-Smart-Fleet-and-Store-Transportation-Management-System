@@ -13,6 +13,16 @@ export const MOCK_DRIVERS = [
   { id: "DRV-064", name: "Chaminda Bandara", contact: "+94 78 678 9006", licenseNumber: "B6789012", status: "Available" },
   { id: "DRV-072", name: "Lasith Wickramasinghe", contact: "+94 77 789 0107", licenseNumber: "B7890123", status: "On Leave" },
   { id: "DRV-085", name: "Anura Pathirana", contact: "+94 71 890 1208", licenseNumber: "B8901234", status: "Available" },
+  { id: "DRV-091", name: "Sampath Gunawardena", contact: "+94 75 901 2309", licenseNumber: "B9012345", status: "Available" },
+  { id: "DRV-094", name: "Harsha Wijesinghe", contact: "+94 76 234 1184", licenseNumber: "B9123456", status: "Available" },
+  { id: "DRV-097", name: "Tharuka Rajapaksha", contact: "+94 77 345 7721", licenseNumber: "B9234567", status: "Available" },
+  { id: "DRV-102", name: "Ravindu Senanayake", contact: "+94 70 998 3412", licenseNumber: "B9345678", status: "Available" },
+  { id: "DRV-108", name: "Isuru Hettiarachchi", contact: "+94 71 404 8805", licenseNumber: "B9456789", status: "Available" },
+  { id: "DRV-113", name: "Dinesh Karunaratne", contact: "+94 78 120 5561", licenseNumber: "B9567890", status: "Available" },
+  { id: "DRV-117", name: "Nuwan Madushanka", contact: "+94 75 222 9090", licenseNumber: "B9678901", status: "Available" },
+  { id: "DRV-121", name: "Pasindu Kithsiri", contact: "+94 74 443 1202", licenseNumber: "B9789012", status: "Available" },
+  { id: "DRV-126", name: "Amila Weerasinghe", contact: "+94 72 390 1645", licenseNumber: "B9890123", status: "On Leave" },
+  { id: "DRV-131", name: "Sanjula Ekanayake", contact: "+94 76 601 3378", licenseNumber: "B9901234", status: "Available" },
 ];
 
 export const getDrivers = () => MOCK_DRIVERS;

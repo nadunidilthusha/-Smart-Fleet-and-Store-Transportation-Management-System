@@ -48,6 +48,18 @@ export default function VehicleDashboard() {
   // Vehicle type dropdown filter
   const [typeFilter, setTypeFilter] = useState("All");
 
+  const canAttemptDelete = (vehicle) => {
+    if (vehicle.status === "In Use") {
+      notify.error(`Vehicle ${vehicle.id} is currently in use and cannot be deleted.`);
+      return false;
+    }
+    if (vehicle.driver && vehicle.driver !== "Unassigned") {
+      notify.error(`Vehicle ${vehicle.id} still has an assigned driver. Unassign the driver first.`);
+      return false;
+    }
+    return true;
+  };
+
   // Load vehicles whenever the dashboard mounts
   const loadVehicles = useCallback(async () => {
     setLoading(true);
@@ -419,7 +431,10 @@ export default function VehicleDashboard() {
                         </Link>
                         <button
                           type="button"
-                          onClick={() => setVehicleToDelete(vehicle)}
+                          onClick={() => {
+                            if (!canAttemptDelete(vehicle)) return;
+                            setVehicleToDelete(vehicle);
+                          }}
                           disabled={deletingId === vehicle.id}
                           className="ml-4 text-sm font-medium text-red-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
                         >

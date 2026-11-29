@@ -19,6 +19,8 @@ export default function MaintenanceAndRegistration({
   onFilesChange,
   disabled = false,
 }) {
+  const today = new Date().toISOString().slice(0, 10);
+
   return (
     <section>
       <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
@@ -44,6 +46,7 @@ export default function MaintenanceAndRegistration({
               type="date"
               value={values.revenueLicenseExpiry}
               onChange={onChange}
+              min={today}
               className={`${fieldClass(Boolean(errors.revenueLicenseExpiry))} pr-3`}
               aria-invalid={Boolean(errors.revenueLicenseExpiry)}
             />

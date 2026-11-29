@@ -37,6 +37,21 @@ const STATUS_LABELS = {
 };
 const STATUS_KEYS = Object.fromEntries(Object.entries(STATUS_LABELS).map(([key, label]) => [label, key]));
 
+function toDateInput(value) {
+  if (!value) return "";
+  if (typeof value === "string") {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const iso = value.match(/^(\d{4}-\d{2}-\d{2})T/);
+    if (iso?.[1]) return iso[1];
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "";
+  const y = parsed.getFullYear();
+  const m = String(parsed.getMonth() + 1).padStart(2, "0");
+  const d = String(parsed.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 // Split "Type (Model)" style labels used by the Add Vehicle form
 function parseTypeModel(value = "") {
   const match = String(value).match(/^(.*?)\s*\((.*)\)\s*$/);
@@ -83,7 +98,7 @@ export function mapVehicleFormToRecord(formData, { asDraft = false } = {}) {
     fuel: Number(formData.fuelLevel) || 0,
     status: asDraft ? "Inactive" : STATUS_LABELS[formData.operationalStatus] || "Available",
     isDraft: asDraft,
-    revenueLicenseExpiry: formData.revenueLicenseExpiry || "",
+    revenueLicenseExpiry: toDateInput(formData.revenueLicenseExpiry),
     nextServiceDueKm: formData.nextServiceDueKm || "",
     insurancePolicyRef: formData.insurancePolicyRef || "",
     documents: (formData.documents || []).map((file) => ({
@@ -107,7 +122,7 @@ export function mapVehicleRecordToForm(record) {
     initialMileage: String(record.mileage || "").replace(/[^\d.]/g, ""),
     fuelLevel: Number(record.fuel) || 0,
     operationalStatus: STATUS_KEYS[record.status] || "available",
-    revenueLicenseExpiry: record.revenueLicenseExpiry || "",
+    revenueLicenseExpiry: toDateInput(record.revenueLicenseExpiry),
     nextServiceDueKm: record.nextServiceDueKm || "",
     insurancePolicyRef: record.insurancePolicyRef || "",
     documents: record.documents || [],

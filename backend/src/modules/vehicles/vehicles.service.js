@@ -1,6 +1,8 @@
 import Vehicle from "./vehicles.model.js";
 import ApiError from "../../utils/ApiError.js";
 import Store from "../stores/stores.model.js";
+import Booking from "../bookings/bookings.model.js";
+import Trip from "../trips/trips.model.js";
 import { findDriver, getDrivers } from "./vehicles.mockData.js";
 import { getBusyDriverIds, hasActiveTrip } from "../trips/trips.service.js";
 
@@ -8,6 +10,7 @@ import { getBusyDriverIds, hasActiveTrip } from "../trips/trips.service.js";
 // Controllers call these functions. Keep req and res out of this file.
 
 const UNASSIGNED = "Unassigned";
+const TERMINAL_BOOKING_STATUSES = ["Completed", "Cancelled", "Rejected", "Draft"];
 
 // Load the driver (legacy) and the hub Store so records show names; the hub is a real Store reference
 const withRefs = (query) => query.populate("driver", "name").populate("hub", "code name shortName");
@@ -56,6 +59,19 @@ function pickDriver(value, currentId, busyDriverIds) {
   return driver;
 }
 
+async function assertDriverNotAssignedElsewhere(driverId, currentCode) {
+  if (!driverId) return;
+  const query = {
+    "driverDetails.id": driverId,
+    isDraft: { $ne: true },
+    status: { $ne: "Inactive" },
+  };
+  if (currentCode) query.code = { $ne: currentCode };
+  const conflict = await Vehicle.findOne(query).select("code plate");
+  if (!conflict) return;
+  throw invalid("driver", `This driver is already assigned to vehicle ${conflict.code} (${conflict.plate}).`);
+}
+
 // Pick the hub Store by its code (STR-001). Returns { store }, null to clear, or { keep: true } for an old hub snapshot left unchanged.
 // Only saved, non-Inactive stores can be newly assigned.
 async function pickHub(value, current) {
@@ -78,7 +94,11 @@ async function toFields(body, current, busyDriverIds = new Set()) {
   }
   // Store the selected driver details on the vehicle and drop any legacy reference
   if (body.driver !== undefined) {
-    fields.driverDetails = pickDriver(body.driver, current?.driverDetails?.id, busyDriverIds) ?? {};
+    const picked = pickDriver(body.driver, current?.driverDetails?.id, busyDriverIds);
+    if (picked?.id && picked.id !== current?.driverDetails?.id) {
+      await assertDriverNotAssignedElsewhere(picked.id, current?.code);
+    }
+    fields.driverDetails = picked ?? {};
     fields.driver = null;
   }
   // The hub is a reference to the Store document; any old hub snapshot is cleared
@@ -206,7 +226,7 @@ export async function updateVehicle(code, body) {
       throw invalid("driver", "This vehicle has an active trip. Its driver can be changed once the trip is completed.");
     }
   }
-  vehicle.set(await toFields(body, vehicle, busyDriverIds));
+  vehicle.set(await toFields(body, { ...vehicle.toObject(), code: vehicle.code }, busyDriverIds));
   await vehicle.save();
   return toRecord(await withRefs(Vehicle.findById(vehicle._id)));
 }
@@ -215,7 +235,15 @@ export async function updateVehicle(code, body) {
 export async function deleteVehicle(code) {
   const vehicle = await Vehicle.findOne({ code });
   if (!vehicle) throw ApiError.notFound("Vehicle not found");
+  if (vehicle.status === "In Use") throw ApiError.conflict("This vehicle is currently in use and cannot be deleted.");
+  if (vehicle.driverDetails?.id) throw ApiError.conflict(`This vehicle is still assigned to ${vehicle.driverDetails.name || "a driver"}. Unassign the driver first.`);
   if (await hasActiveTrip(vehicle._id)) throw ApiError.conflict("This vehicle has an active trip and cannot be deleted. Complete the trip first.");
+  if (await Booking.exists({ vehicle: vehicle._id, status: { $nin: TERMINAL_BOOKING_STATUSES } })) {
+    throw ApiError.conflict("This vehicle is linked to active bookings and cannot be deleted.");
+  }
+  if (await Trip.exists({ vehicle: vehicle._id })) {
+    throw ApiError.conflict("This vehicle has trip history and cannot be deleted.");
+  }
   await vehicle.deleteOne();
   return { id: code, message: "Vehicle deleted successfully." };
 }

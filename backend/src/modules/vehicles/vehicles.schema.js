@@ -21,6 +21,14 @@ const base = z.object({
   revenueLicenseExpiry: z
     .string()
     .refine((v) => v === "" || !Number.isNaN(new Date(v).getTime()), "Enter a valid date.")
+    .refine((v) => {
+      if (!v) return true;
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const selected = new Date(v);
+      selected.setHours(0, 0, 0, 0);
+      return selected.getTime() >= today.getTime();
+    }, "Revenue license expiry cannot be in the past.")
     .optional(),
   nextServiceDueKm: z.union([z.string(), z.number()]).transform(String).optional(),
   insurancePolicyRef: optionalText,
