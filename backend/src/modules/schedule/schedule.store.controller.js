@@ -1,9 +1,18 @@
 import asyncHandler from "../../utils/asyncHandler.js";
-import notImplemented from "../../utils/notImplemented.js";
-// import * as service from "./schedule.service.js";
+import * as service from "./schedule.service.js";
+import ApiError from "../../utils/ApiError.js";
 
-// GET   /api/store/schedule   slots of the signed-in store
+// GET /api/store/schedule
 export const list = asyncHandler(async (req, res) => {
-  notImplemented("GET /schedule");
-  // TODO: const result = await service.something(); res.json(result);
+  if (!req.user.storeId) throw ApiError.forbidden("No store assigned to this account");
+  
+  const { startDate, endDate } = req.query;
+  
+  // Store එකට අදාල Slot එක විතරක් ගන්නවා
+  const data = await service.getScheduleData({ 
+    storeId: req.user.storeId, 
+    startDate, 
+    endDate 
+  });
+  res.json(data);
 });
