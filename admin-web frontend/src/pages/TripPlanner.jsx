@@ -15,6 +15,32 @@ const toLocalDateStr = (value) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
+const getCurrentTimeStr = () => {
+  const now = new Date();
+  return `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+};
+
+const getNextDefaultTime = () => {
+  const now = new Date();
+  const next = new Date(now);
+  if (now.getMinutes() < 30) {
+    next.setMinutes(30, 0, 0);
+  } else {
+    next.setHours(now.getHours() + 1, 0, 0, 0);
+  }
+  // If rounding crosses midnight, clamp to 23:30
+  if (next.getDate() !== now.getDate()) return '23:30';
+  return `${pad(next.getHours())}:${pad(next.getMinutes())}`;
+};
+
+const isDateTimeInPast = (dateStr, timeStr) => {
+  if (!dateStr || !timeStr) return false;
+  const dt = new Date(`${dateStr}T${timeStr}:00`);
+  if (Number.isNaN(dt.getTime())) return false;
+  // 2-minute grace buffer so choosing the current minute doesn't fail
+  return dt.getTime() < Date.now() - 2 * 60 * 1000;
+};
+
 const formatDatePill = (dateStr) => {
   if (!dateStr) return '';
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -28,18 +54,45 @@ const formatBookingTime = (value) => {
   return `${d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
+const getTripDispatchDate = (trip) => {
+  if (trip?.scheduledAt) {
+    const d = new Date(trip.scheduledAt);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  const times = (trip?.bookings ?? [])
+    .map((b) => (b?.requestedFor ? new Date(b.requestedFor).getTime() : NaN))
+    .filter((t) => !Number.isNaN(t));
+  if (times.length > 0) return new Date(Math.min(...times));
+  return null;
+};
+
 const createInitialStops = () => [
   { id: 1, type: 'Pickup', location: '', selectedBookings: [] },
   { id: 2, type: 'Delivery', location: '', selectedBookings: [] },
 ];
 
+const QUICK_TIME_PRESETS = [
+  { value: '07:00', label: '7:00 AM' },
+  { value: '08:00', label: '8:00 AM' },
+  { value: '09:00', label: '9:00 AM' },
+  { value: '10:00', label: '10:00 AM' },
+  { value: '12:00', label: '12:00 PM' },
+  { value: '14:00', label: '2:00 PM' },
+  { value: '16:00', label: '4:00 PM' },
+  { value: '18:00', label: '6:00 PM' },
+];
+
 const ALLOCATED_TRIP_STATUSES = new Set(['Scheduled', 'In transit', 'Delayed', 'Completed']);
+const ACTIVE_VEHICLE_TRIP_STATUSES = new Set(['Scheduled', 'In transit', 'Delayed']);
+const VEHICLE_CONFLICT_WINDOW_MS = 2 * 60 * 60 * 1000; // ±2 hours
 
 const TripPlanner = () => {
   const navigate = useNavigate();
   const containerRef = useRef(null);
   const [searchParams] = useSearchParams();
   const initialDraftCode = searchParams.get('draft') || '';
+
+  const todayStr = toLocalDateStr(new Date());
 
   const [draftCode, setDraftCode] = useState(initialDraftCode);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -53,12 +106,14 @@ const TripPlanner = () => {
 
   const [dbBookings, setDbBookings] = useState([]);
   const [dbVehicles, setDbVehicles] = useState([]);
+  const [activeTrips, setActiveTrips] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Dispatch date & time chosen by the admin
   const [planDate, setPlanDate] = useState(() => toLocalDateStr(new Date()));
-  const [planTime, setPlanTime] = useState('08:00');
+  const [planTime, setPlanTime] = useState(() => getNextDefaultTime());
   const [filterByDate, setFilterByDate] = useState(true);
+  const [allowPastDate, setAllowPastDate] = useState(false);
 
   // Smart Vehicle Allocation search & filters
   const [vehicleSearch, setVehicleSearch] = useState('');
@@ -79,7 +134,7 @@ const TripPlanner = () => {
     }
   };
 
-  // Fetch real bookings, vehicles, active trips (to prevent double-booking), and optional draft
+  // Fetch real bookings, vehicles, active trips (to prevent booking & vehicle double-booking), and optional draft
   useEffect(() => {
     const requests = [
       getBookings(),
@@ -92,9 +147,14 @@ const TripPlanner = () => {
 
     Promise.all(requests)
       .then(([bookingRes, vehicleRes, existingTrips, draftTrip]) => {
+        const tripsArr = Array.isArray(existingTrips) ? existingTrips : [];
+
+        // Keep active trips (Scheduled / In transit / Delayed) to detect vehicle time-slot conflicts
+        setActiveTrips(tripsArr.filter((t) => ACTIVE_VEHICLE_TRIP_STATUSES.has(t.status)));
+
         // Collect booking codes already allocated to an active/completed trip
         const allocatedBookingCodes = new Set();
-        (existingTrips || []).forEach((t) => {
+        tripsArr.forEach((t) => {
           if (!ALLOCATED_TRIP_STATUSES.has(t.status)) return;
           (t.bookings ?? []).forEach((b) => {
             const code = typeof b === 'string' ? b : b?.code;
@@ -147,8 +207,13 @@ const TripPlanner = () => {
           if (draftTrip.scheduledAt) {
             const d = new Date(draftTrip.scheduledAt);
             if (!Number.isNaN(d.getTime())) {
-              setPlanDate(toLocalDateStr(d));
-              setPlanTime(`${pad(d.getHours())}:${pad(d.getMinutes())}`);
+              const dStr = toLocalDateStr(d);
+              const tStr = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+              setPlanDate(dStr);
+              setPlanTime(tStr);
+              if (isDateTimeInPast(dStr, tStr)) {
+                setAllowPastDate(true);
+              }
             }
           }
 
@@ -189,11 +254,15 @@ const TripPlanner = () => {
             setStops(restoredStops);
           }
         } else {
-          // If today has no approved unallocated bookings, auto-select the earliest date that has one
-          const todayStr = toLocalDateStr(new Date());
-          const bookingDates = [...new Set(formattedBookings.map((b) => b.requestedDate).filter(Boolean))].sort();
-          if (bookingDates.length > 0 && !bookingDates.includes(todayStr)) {
-            setPlanDate(bookingDates[0]);
+          // Default to today if it has orders, otherwise the earliest upcoming (non-past) date with orders
+          const nowDateStr = toLocalDateStr(new Date());
+          const upcomingDates = [
+            ...new Set(formattedBookings.map((b) => b.requestedDate).filter((d) => d && d >= nowDateStr)),
+          ].sort();
+
+          if (upcomingDates.length > 0 && !upcomingDates.includes(nowDateStr)) {
+            setPlanDate(upcomingDates[0]);
+            setPlanTime('08:00');
           }
         }
 
@@ -214,15 +283,90 @@ const TripPlanner = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Handle Dispatch Date change smoothly
+  const handlePlanDateChange = (newDate) => {
+    if (!newDate) return;
+    if (!allowPastDate && newDate < todayStr) {
+      notify.warning("Past dates are locked. Enable 'Allow past dates' to select an earlier date.");
+      return;
+    }
+    setPlanDate(newDate);
+
+    // If switching to today and selected time is already in the past, bump to next upcoming slot
+    if (!allowPastDate && newDate === todayStr && isDateTimeInPast(newDate, planTime)) {
+      setPlanTime(getNextDefaultTime());
+    }
+  };
+
+  // Handle toggling "Allow past dates" off while a past date/time is selected
+  const handleToggleAllowPast = (checked) => {
+    setAllowPastDate(checked);
+    if (!checked) {
+      if (planDate < todayStr) {
+        setPlanDate(todayStr);
+        setPlanTime(getNextDefaultTime());
+      } else if (planDate === todayStr && isDateTimeInPast(planDate, planTime)) {
+        setPlanTime(getNextDefaultTime());
+      }
+    }
+  };
+
+  // Detect vehicles already allocated to an active trip within ±2 hours of selected Dispatch Date & Time
+  const vehicleConflictMap = useMemo(() => {
+    const map = {};
+    if (!planDate || !planTime) return map;
+
+    const selectedDate = new Date(`${planDate}T${planTime}:00`);
+    const selectedTs = selectedDate.getTime();
+    if (Number.isNaN(selectedTs)) return map;
+
+    activeTrips.forEach((trip) => {
+      if (draftCode && trip.code === draftCode) return;
+      const plate = trip.vehicle?.plate;
+      if (!plate) return;
+
+      const tripDate = getTripDispatchDate(trip);
+      if (!tripDate) return;
+
+      if (Math.abs(tripDate.getTime() - selectedTs) < VEHICLE_CONFLICT_WINDOW_MS) {
+        map[plate] = {
+          code: trip.code,
+          status: trip.status,
+          timeText: formatBookingTime(tripDate),
+        };
+      }
+    });
+
+    return map;
+  }, [activeTrips, planDate, planTime, draftCode]);
+
+  // If admin changes Dispatch Date/Time to a slot where the selected vehicle is already booked, unselect it
+  useEffect(() => {
+    if (allocatedVehicle && vehicleConflictMap[allocatedVehicle]) {
+      const conflict = vehicleConflictMap[allocatedVehicle];
+      setAllocatedVehicle(null);
+      notify.warning(
+        `Vehicle ${allocatedVehicle} was unselected — already allocated to ${conflict.code} (${conflict.timeText}).`
+      );
+    }
+  }, [allocatedVehicle, vehicleConflictMap]);
+
   // Group counts of available approved bookings by requestedDate for quick-select pills
-  const availableDateCounts = useMemo(() => {
+  const { availableDateCounts, pastOrderCount } = useMemo(() => {
     const counts = {};
+    let pastCount = 0;
     dbBookings.forEach((b) => {
       if (!b.requestedDate) return;
+      if (b.requestedDate < todayStr) pastCount += 1;
       counts[b.requestedDate] = (counts[b.requestedDate] || 0) + 1;
     });
-    return Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
-  }, [dbBookings]);
+
+    const entries = Object.entries(counts)
+      .filter(([dateStr]) => allowPastDate || dateStr >= todayStr)
+      .sort(([a], [b]) => a.localeCompare(b));
+
+    return { availableDateCounts: entries, pastOrderCount: pastCount };
+  }, [dbBookings, allowPastDate, todayStr]);
 
   // Bookings available to pick based on the selected date filter
   const visibleBookings = useMemo(() => {
@@ -262,6 +406,21 @@ const TripPlanner = () => {
   const vehicles = useMemo(() => {
     return dbVehicles
       .map((v) => {
+        const conflict = vehicleConflictMap[v.id] || null;
+
+        if (conflict) {
+          return {
+            ...v,
+            isBooked: true,
+            bookedTrip: conflict,
+            matchScore: -1,
+            matchLabel: `Booked · ${conflict.code}`,
+            matchColor: 'bg-red-100 text-red-700 border border-red-200',
+            message: `Allocated to ${conflict.code} (${conflict.timeText}). Cancel ${conflict.code} or select another vehicle.`,
+            disabled: true,
+          };
+        }
+
         let matchScore = 100;
         let matchLabel = '';
         let matchColor = '';
@@ -307,14 +466,23 @@ const TripPlanner = () => {
           if (matchScore < 90) matchColor = 'bg-yellow-100 text-yellow-800';
         }
 
-        return { ...v, matchScore, matchLabel, matchColor, message, disabled };
+        return {
+          ...v,
+          isBooked: false,
+          bookedTrip: null,
+          matchScore,
+          matchLabel,
+          matchColor,
+          message,
+          disabled,
+        };
       })
       .sort((a, b) => {
         if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
         if (a.hasDriver !== b.hasDriver) return a.hasDriver ? -1 : 1;
         return a.id.localeCompare(b.id);
       });
-  }, [totalWeight, stops, dbVehicles]);
+  }, [totalWeight, stops, dbVehicles, vehicleConflictMap]);
 
   const filteredVehicles = useMemo(() => {
     const q = vehicleSearch.trim().toLowerCase();
@@ -323,7 +491,7 @@ const TripPlanner = () => {
       if (onlyWithDriver && !v.hasDriver) return false;
       if (onlyFitsLoad && v.disabled) return false;
       if (!q) return true;
-      return `${v.id} ${v.type} ${v.driver} ${v.loc}`.toLowerCase().includes(q);
+      return `${v.id} ${v.type} ${v.driver} ${v.loc} ${v.bookedTrip?.code || ''}`.toLowerCase().includes(q);
     });
   }, [vehicles, vehicleSearch, vehicleTypeFilter, onlyWithDriver, onlyFitsLoad]);
 
@@ -384,6 +552,7 @@ const TripPlanner = () => {
     try {
       const saved = await createTrip({
         isDraft: true,
+        allowPastDate,
         draftCode: draftCode || undefined,
         vehiclePlate: allocatedVehicle || undefined,
         bookings: allSelectedIds,
@@ -426,7 +595,9 @@ const TripPlanner = () => {
   const executeReset = () => {
     setStops(createInitialStops());
     setAllocatedVehicle(null);
-    setPlanTime('08:00');
+    setPlanDate(todayStr);
+    setPlanTime(getNextDefaultTime());
+    setAllowPastDate(false);
     setVehicleSearch('');
     setVehicleTypeFilter('All');
     setOnlyWithDriver(false);
@@ -440,6 +611,15 @@ const TripPlanner = () => {
     if (!planDate || !planTime) {
       return showToast({ type: 'error', text: 'Please select a dispatch date and departure time.' }, { scrollTop: true });
     }
+    if (!allowPastDate && isDateTimeInPast(planDate, planTime)) {
+      return showToast(
+        {
+          type: 'error',
+          text: "Dispatch date & time cannot be in the past. Choose a future time or check 'Allow past dates'.",
+        },
+        { scrollTop: true }
+      );
+    }
     if (stops.some((s) => !s.location)) {
       return showToast({ type: 'error', text: 'Please select a location for all stops.' }, { scrollTop: true });
     }
@@ -452,6 +632,16 @@ const TripPlanner = () => {
     if (!allocatedVehicle) {
       return showToast(
         { type: 'error', text: 'Please allocate a vehicle (or use Force Allocate) before confirming.' },
+        { scrollTop: true }
+      );
+    }
+    if (vehicleConflictMap[allocatedVehicle]) {
+      const conflict = vehicleConflictMap[allocatedVehicle];
+      return showToast(
+        {
+          type: 'error',
+          text: `Vehicle ${allocatedVehicle} is already allocated to ${conflict.code} (${conflict.timeText}).`,
+        },
         { scrollTop: true }
       );
     }
@@ -483,6 +673,7 @@ const TripPlanner = () => {
     try {
       const created = await createTrip({
         isDraft: false,
+        allowPastDate,
         draftCode: draftCode || undefined,
         vehiclePlate: allocatedVehicle,
         bookings: allSelectedIds,
@@ -560,69 +751,129 @@ const TripPlanner = () => {
         </div>
       </div>
 
-      {/* Dispatch Schedule & Booking Date Filter Bar */}
-      <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <label htmlFor="plan-date" className="text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              Dispatch Date
+      {/* Dispatch Schedule, Quick Time Selector & Booking Date Filter Bar */}
+      <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm mb-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2">
+              <label htmlFor="plan-date" className="text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                Dispatch Date
+              </label>
+              <input
+                id="plan-date"
+                type="date"
+                min={allowPastDate ? undefined : todayStr}
+                value={planDate}
+                onChange={(e) => handlePlanDateChange(e.target.value)}
+                className="h-9 rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-gray-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="plan-time" className="text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                Departure Time
+              </label>
+              <input
+                id="plan-time"
+                type="time"
+                min={!allowPastDate && planDate === todayStr ? getCurrentTimeStr() : undefined}
+                value={planTime}
+                onChange={(e) => setPlanTime(e.target.value)}
+                className="h-9 rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-gray-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+              />
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={filterByDate}
+                onChange={(e) => setFilterByDate(e.target.checked)}
+                className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>Only show bookings for this date ({visibleBookings.length})</span>
             </label>
-            <input
-              id="plan-date"
-              type="date"
-              value={planDate}
-              onChange={(e) => setPlanDate(e.target.value)}
-              className="h-9 rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-gray-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-            />
+
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 cursor-pointer select-none px-2.5 py-1.5 rounded-md bg-slate-50 border border-gray-200 hover:bg-slate-100">
+              <input
+                type="checkbox"
+                checked={allowPastDate}
+                onChange={(e) => handleToggleAllowPast(e.target.checked)}
+                className="rounded border-gray-300 text-amber-600 focus:ring-amber-500"
+              />
+              <span>
+                Allow past dates
+                {pastOrderCount > 0 && !allowPastDate ? ` (${pastOrderCount} older)` : ''}
+              </span>
+            </label>
           </div>
 
-          <div className="flex items-center gap-2">
-            <label htmlFor="plan-time" className="text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              Departure Time
-            </label>
-            <input
-              id="plan-time"
-              type="time"
-              value={planTime}
-              onChange={(e) => setPlanTime(e.target.value)}
-              className="h-9 rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-gray-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-            />
-          </div>
-
-          <label className="inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={filterByDate}
-              onChange={(e) => setFilterByDate(e.target.checked)}
-              className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-            />
-            <span>Only show bookings for this date ({visibleBookings.length})</span>
-          </label>
+          {/* Quick-jump pills for dates that have approved unallocated bookings */}
+          {availableDateCounts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-gray-500 mr-1">Dates with orders:</span>
+              {availableDateCounts.map(([dateStr, count]) => {
+                const isPastPill = dateStr < todayStr;
+                return (
+                  <button
+                    key={dateStr}
+                    type="button"
+                    onClick={() => {
+                      setPlanDate(dateStr);
+                      setFilterByDate(true);
+                      if (!allowPastDate && dateStr === todayStr && isDateTimeInPast(dateStr, planTime)) {
+                        setPlanTime(getNextDefaultTime());
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                      planDate === dateStr && filterByDate
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : isPastPill
+                        ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                        : 'bg-slate-50 text-gray-700 border-gray-200 hover:bg-blue-50 hover:text-blue-700'
+                    }`}
+                  >
+                    {formatDatePill(dateStr)} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Quick-jump pills for dates that have approved unallocated bookings */}
-        {availableDateCounts.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-gray-500 mr-1">Dates with orders:</span>
-            {availableDateCounts.map(([dateStr, count]) => (
+        {/* User-friendly Quick Departure Time Chips */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-gray-100">
+          <span className="text-xs font-medium text-gray-500 mr-1">Quick time:</span>
+          {planDate === todayStr && (
+            <button
+              type="button"
+              onClick={() => setPlanTime(getNextDefaultTime())}
+              className="px-2.5 py-1 rounded-md text-xs font-semibold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors"
+            >
+              Next slot ({getNextDefaultTime()})
+            </button>
+          )}
+          {QUICK_TIME_PRESETS.map((preset) => {
+            const disabledPreset = !allowPastDate && isDateTimeInPast(planDate, preset.value);
+            const isActive = planTime === preset.value;
+            return (
               <button
-                key={dateStr}
+                key={preset.value}
                 type="button"
-                onClick={() => {
-                  setPlanDate(dateStr);
-                  setFilterByDate(true);
-                }}
-                className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-                  planDate === dateStr && filterByDate
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-slate-50 text-gray-700 border-gray-200 hover:bg-blue-50 hover:text-blue-700'
+                disabled={disabledPreset}
+                onClick={() => setPlanTime(preset.value)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                  isActive
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                    : disabledPreset
+                    ? 'bg-gray-50 text-gray-300 border-gray-100 cursor-not-allowed line-through'
+                    : 'bg-white text-gray-700 border-gray-200 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700'
                 }`}
               >
-                {formatDatePill(dateStr)} ({count})
+                {preset.label}
               </button>
-            ))}
-          </div>
-        )}
+            );
+          })}
+        </div>
       </div>
 
       <div className="grid grid-cols-4 gap-5 mb-6">
@@ -857,7 +1108,7 @@ const TripPlanner = () => {
               <div>
                 <h2 className="font-semibold text-gray-800">Smart Vehicle Allocation</h2>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Showing {filteredVehicles.length} of {vehicles.length} vehicles · ranked by payload &amp; driver
+                  Showing {filteredVehicles.length} of {vehicles.length} vehicles · ranked by availability &amp; payload
                 </p>
               </div>
               {selectedVehicleObj && (
@@ -911,7 +1162,7 @@ const TripPlanner = () => {
                       : 'bg-white text-gray-600 border-gray-200 hover:bg-slate-50'
                   }`}
                 >
-                  Fits payload
+                  Available &amp; fits payload
                 </button>
                 {(vehicleSearch || vehicleTypeFilter !== 'All' || onlyWithDriver || onlyFitsLoad) && (
                   <button
@@ -945,6 +1196,8 @@ const TripPlanner = () => {
                       className={`border rounded-lg px-3.5 py-2.5 transition-colors ${
                         isSelected
                           ? 'border-blue-500 bg-blue-50/40 ring-1 ring-blue-500/20'
+                          : v.isBooked
+                          ? 'border-red-200 bg-red-50/40 opacity-85'
                           : v.disabled
                           ? 'border-red-100 bg-red-50/20 opacity-85'
                           : 'border-gray-200 hover:border-gray-300 bg-white'
@@ -971,13 +1224,29 @@ const TripPlanner = () => {
                               {v.maxWeight.toLocaleString()} units
                             </span>
                           </div>
-                          <p className={`mt-0.5 text-[11px] truncate ${v.disabled ? 'text-red-600' : 'text-gray-500'}`}>
+                          <p
+                            title={v.message}
+                            className={`mt-0.5 text-[11px] ${v.isBooked ? 'text-red-700 font-medium' : v.disabled ? 'text-red-600 truncate' : 'text-gray-500 truncate'}`}
+                          >
                             {v.message}
                           </p>
                         </div>
 
-                        <div className="shrink-0">
-                          {isSelected ? (
+                        <div className="shrink-0 flex flex-col items-end gap-1">
+                          {v.isBooked ? (
+                            <>
+                              <span className="px-3 py-1 bg-red-100 text-red-700 font-semibold text-xs rounded border border-red-200 cursor-not-allowed">
+                                Booked
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => navigate('/trips?tab=Scheduled')}
+                                className="text-[11px] font-medium text-blue-600 hover:underline"
+                              >
+                                Manage {v.bookedTrip?.code} →
+                              </button>
+                            </>
+                          ) : isSelected ? (
                             <button
                               type="button"
                               onClick={() => setAllocatedVehicle(null)}

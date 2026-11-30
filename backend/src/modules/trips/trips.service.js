@@ -142,8 +142,8 @@ export async function releaseBookingFromTrips({ bookingId, session = null }) {
    ===================================================================== */
 
 export async function createTrip(payload) {
-  const { vehiclePlate, bookings = [], stops = [], load = 0, scheduledAt, isDraft = false, draftCode } = payload;
-
+  const { vehiclePlate, bookings = [], stops = [], load = 0, scheduledAt, isDraft = false, draftCode, allowPastDate = false } = payload;
+  
   // 1. Find Vehicle (optional when saving as Draft)
   let vehicle = null;
   if (vehiclePlate) {
@@ -182,6 +182,51 @@ export async function createTrip(payload) {
       ];
       throw ApiError.conflict(
         `Booking(s) ${alreadyAssigned.join(", ")} are already allocated to another trip.`
+      );
+    }
+  }
+
+  // 2b-ii. Prevent dispatching in the past unless admin explicitly enabled allowPastDate
+  const parsedScheduledAtCheck = scheduledAt ? new Date(scheduledAt) : null;
+  if (
+    !isDraft &&
+    !allowPastDate &&
+    parsedScheduledAtCheck &&
+    !Number.isNaN(parsedScheduledAtCheck.getTime()) &&
+    parsedScheduledAtCheck.getTime() < Date.now() - 5 * 60 * 1000
+  ) {
+    throw ApiError.badRequest(
+      "Dispatch date and time cannot be in the past. Select an upcoming time or enable 'Allow past dates'."
+    );
+  }
+
+  // 2c. Prevent double-booking the same vehicle within ±2 hours of the same Dispatch Date & Time
+
+  if (!isDraft && vehicle && parsedScheduledAtCheck && !Number.isNaN(parsedScheduledAtCheck.getTime())) {
+    const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+    const windowStart = new Date(parsedScheduledAtCheck.getTime() - TWO_HOURS_MS);
+    const windowEnd = new Date(parsedScheduledAtCheck.getTime() + TWO_HOURS_MS);
+
+    const vehicleConflictFilter = {
+      vehicle: vehicle._id,
+      status: { $in: ACTIVE_TRIP_STATUSES },
+      scheduledAt: { $gt: windowStart, $lt: windowEnd },
+    };
+    if (draftCode) vehicleConflictFilter.code = { $ne: draftCode };
+
+    const conflictingVehicleTrip = await Trip.findOne(vehicleConflictFilter)
+      .select("code scheduledAt status")
+      .lean();
+
+    if (conflictingVehicleTrip) {
+      const conflictTime = new Date(conflictingVehicleTrip.scheduledAt).toLocaleString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      throw ApiError.conflict(
+        `Vehicle ${vehicle.plate} is already allocated to trip ${conflictingVehicleTrip.code} (${conflictTime}). Select another vehicle or cancel ${conflictingVehicleTrip.code}.`
       );
     }
   }
