@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, ChevronDown, Play } from 'lucide-react';
 import apiClient from '../api/apiClient';
 import notify from '../utils/notify';
 
@@ -29,7 +29,7 @@ const getDispatchDate = (trip) => {
   return null;
 };
 
-const TABS = ['All', 'Scheduled', 'In transit', 'Completed', 'Drafts'];
+const TABS = ['All', 'Scheduled', 'In transit', 'Completed', 'Cancelled', 'Drafts'];
 
 const TripPlannerList = () => {
   const navigate = useNavigate();
@@ -40,8 +40,13 @@ const TripPlannerList = () => {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  const [openDraftMenuId, setOpenDraftMenuId] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null); // draft trip code awaiting confirmation
   const [deleting, setDeleting] = useState(false);
+
+  const [cancelTarget, setCancelTarget] = useState(null); // scheduled trip object awaiting double confirmation
+  const [cancelling, setCancelling] = useState(false);
 
   // Pick up toast passed from TripPlanner on redirect (e.g. after dispatch or save draft)
   useEffect(() => {
@@ -55,6 +60,17 @@ const TripPlannerList = () => {
       navigate(location.pathname + location.search, { replace: true, state: {} });
     }
   }, [location, navigate]);
+
+  // Close compact Draft dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (!e.target.closest('.draft-menu-container')) {
+        setOpenDraftMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const fetchTrips = () => {
     apiClient
@@ -100,14 +116,40 @@ const TripPlannerList = () => {
     fetchTrips();
   }, []);
 
-  // Update Status Function
-  const handleStatusChange = async (tripId, newStatus) => {
+  // Update Status Function (intercepts Cancelled to require double confirmation)
+  const handleStatusChange = async (trip, newStatus) => {
+    if (newStatus === 'Cancelled') {
+      setCancelTarget(trip);
+      return;
+    }
+
     try {
-      await apiClient.patch(`/trips/${tripId}`, { status: newStatus });
-      notify.success(`Trip ${tripId} status updated to ${newStatus}.`);
+      await apiClient.patch(`/trips/${encodeURIComponent(trip.id)}`, { status: newStatus });
+      notify.success(`Trip ${trip.id} status updated to ${newStatus}.`);
       fetchTrips();
     } catch (err) {
-      notify.error(err.response?.data?.message || `Failed to update status for ${tripId}.`);
+      notify.error(err.response?.data?.message || `Failed to update status for ${trip.id}.`);
+    }
+  };
+
+  // Confirm Cancel Scheduled Trip (releases bookings back to Trip Planner & notifies stores)
+  const handleConfirmCancelTrip = async () => {
+    if (!cancelTarget) return;
+    setCancelling(true);
+    try {
+      await apiClient.patch(`/trips/${encodeURIComponent(cancelTarget.id)}`, { status: 'Cancelled' });
+      const releasedMsg =
+        cancelTarget.bookingCodes.length > 0
+          ? ` Bookings (${cancelTarget.bookingCodes.join(', ')}) are now available in Trip Planning.`
+          : '';
+      notify.success(`Trip ${cancelTarget.id} has been cancelled.${releasedMsg}`);
+      setCancelTarget(null);
+      fetchTrips();
+    } catch (err) {
+      notify.error(err.response?.data?.message || `Failed to cancel trip ${cancelTarget.id}.`);
+      setCancelTarget(null);
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -129,6 +171,7 @@ const TripPlannerList = () => {
   };
 
   const draftCount = trips.filter((t) => t.status === 'Draft').length;
+  const cancelledCount = trips.filter((t) => t.status === 'Cancelled').length;
 
   const filteredTrips =
     activeTab === 'All'
@@ -157,12 +200,12 @@ const TripPlannerList = () => {
       </div>
 
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col">
-        <div className="flex gap-5 border-b border-gray-200 px-5 pt-2">
+        <div className="flex flex-wrap gap-5 border-b border-gray-200 px-5 pt-2">
           {TABS.map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`-mb-px py-3 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
+              className={`-mb-px py-3 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                 activeTab === tab
                   ? 'border-blue-600 text-gray-900'
                   : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -172,6 +215,11 @@ const TripPlannerList = () => {
               {tab === 'Drafts' && draftCount > 0 && (
                 <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-800">
                   {draftCount}
+                </span>
+              )}
+              {tab === 'Cancelled' && cancelledCount > 0 && (
+                <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[11px] font-bold text-red-700">
+                  {cancelledCount}
                 </span>
               )}
             </button>
@@ -263,30 +311,52 @@ const TripPlannerList = () => {
 
                   <td className="px-5 py-3">
                     {trip.status === 'Draft' ? (
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                          Draft
-                        </span>
+                      /* Compact Draft Dropdown Menu */
+                      <div className="relative inline-block draft-menu-container">
                         <button
                           type="button"
-                          onClick={() => navigate(`/trip-planner/new?draft=${encodeURIComponent(trip.id)}`)}
-                          className="px-2.5 py-1 rounded text-[12px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors"
+                          onClick={() =>
+                            setOpenDraftMenuId((prev) => (prev === trip.id ? null : trip.id))
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[12px] font-bold bg-slate-100 text-slate-700 border border-slate-300 hover:bg-slate-200 transition-colors cursor-pointer"
                         >
-                          Continue
+                          <span>Draft</span>
+                          <ChevronDown size={13} />
                         </button>
-                        <button
-                          type="button"
-                          title={`Delete draft ${trip.id}`}
-                          onClick={() => setDeleteTarget(trip.id)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[12px] font-semibold bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 transition-colors"
-                        >
-                          <Trash2 size={13} /> Delete
-                        </button>
+
+                        {openDraftMenuId === trip.id && (
+                          <div className="absolute right-0 mt-1.5 w-36 rounded-lg border border-gray-200 bg-white py-1 shadow-lg z-30">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenDraftMenuId(null);
+                                navigate(`/trip-planner/new?draft=${encodeURIComponent(trip.id)}`);
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-amber-800 hover:bg-amber-50"
+                            >
+                              <Play size={13} /> Continue
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenDraftMenuId(null);
+                                setDeleteTarget(trip.id);
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          </div>
+                        )}
                       </div>
+                    ) : trip.status === 'Cancelled' ? (
+                      <span className="inline-flex items-center px-2.5 py-1 rounded text-[12px] font-bold bg-red-50 text-red-700 border border-red-200">
+                        Cancelled
+                      </span>
                     ) : (
                       <select
                         value={trip.status}
-                        onChange={(e) => handleStatusChange(trip.id, e.target.value)}
+                        onChange={(e) => handleStatusChange(trip, e.target.value)}
                         className={`px-2 py-1 rounded text-[12px] font-bold border outline-none cursor-pointer ${
                           trip.status === 'Scheduled'
                             ? 'bg-amber-50 text-amber-700 border-amber-200'
@@ -300,6 +370,9 @@ const TripPlannerList = () => {
                         <option value="Scheduled">Scheduled</option>
                         <option value="In transit">In transit</option>
                         <option value="Completed">Completed</option>
+                        {trip.status === 'Scheduled' && (
+                          <option value="Cancelled">Cancel Trip</option>
+                        )}
                       </select>
                     )}
                   </td>
@@ -308,7 +381,11 @@ const TripPlannerList = () => {
               {filteredTrips.length === 0 && (
                 <tr>
                   <td colSpan="9" className="px-5 py-8 text-center text-gray-500 text-sm">
-                    {activeTab === 'Drafts' ? 'No saved drafts yet.' : 'No trip plans found.'}
+                    {activeTab === 'Drafts'
+                      ? 'No saved drafts yet.'
+                      : activeTab === 'Cancelled'
+                      ? 'No cancelled trips found.'
+                      : 'No trip plans found.'}
                   </td>
                 </tr>
               )}
@@ -316,6 +393,47 @@ const TripPlannerList = () => {
           </table>
         </div>
       </div>
+
+      {/* Double-Confirmation Modal for Cancelling a Scheduled Trip */}
+      {cancelTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl border border-gray-200">
+            <h3 className="text-lg font-bold text-gray-900">Cancel Scheduled Trip {cancelTarget.id}?</h3>
+            <p className="mt-2 text-sm text-gray-600">
+              Are you sure you want to cancel trip{' '}
+              <span className="font-semibold text-gray-900">{cancelTarget.id}</span>? All involved stores will be
+              notified and the trip will be removed from the live schedule.
+            </p>
+            {cancelTarget.bookingCodes.length > 0 && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                <p className="font-semibold mb-1">Allocated Bookings to be Released:</p>
+                <p>
+                  {cancelTarget.bookingCodes.join(', ')} — these bookings will immediately become available again in{' '}
+                  <span className="font-semibold">Trip Planning</span>.
+                </p>
+              </div>
+            )}
+            <div className="mt-6 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => setCancelTarget(null)}
+                className="px-4 py-2 rounded-md border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                Keep Trip
+              </button>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={handleConfirmCancelTrip}
+                className="px-4 py-2 rounded-md bg-red-600 hover:bg-red-700 text-sm font-semibold text-white disabled:opacity-60"
+              >
+                {cancelling ? 'Cancelling...' : 'Yes, Cancel Trip'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Draft Confirmation Modal */}
       {deleteTarget && (

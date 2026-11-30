@@ -138,7 +138,7 @@ export async function releaseBookingFromTrips({ bookingId, session = null }) {
 }
 
 /* =====================================================================
-   ADMIN TRIP CREATION, DRAFTS & STORE VIEWS
+   ADMIN TRIP CREATION, DRAFTS, CANCELLATION & STORE VIEWS
    ===================================================================== */
 
 export async function createTrip(payload) {
@@ -156,7 +156,8 @@ export async function createTrip(payload) {
   // 2. Find Bookings
   const bookingDocs = bookings.length > 0 ? await Booking.find({ code: { $in: bookings } }) : [];
 
-  // 2b. Prevent double-booking the same order on two active trips
+  // 2b. Prevent double-booking the same order on two active/completed trips
+  // (Cancelled trips are excluded, so bookings from a cancelled trip can be re-selected)
   if (!isDraft && bookingDocs.length > 0) {
     const bookingIds = bookingDocs.map((b) => b._id);
     const conflictFilter = {
@@ -272,6 +273,92 @@ export async function createTrip(payload) {
   return trip;
 }
 
+export async function updateTripStatus(code, newStatus) {
+  const trip = await Trip.findOne({ code });
+  if (!trip) throw ApiError.notFound("Trip not found");
+
+  if (trip.status === "Cancelled") {
+    throw ApiError.badRequest("Cancelled trips cannot be modified.");
+  }
+
+  if (newStatus === "Cancelled") {
+    if (trip.status !== "Scheduled") {
+      throw ApiError.badRequest("Only Scheduled trips can be cancelled.");
+    }
+
+    const vehicleId = trip.vehicle;
+    trip.status = "Cancelled";
+    await trip.save();
+
+    // Release allocated bookings so they appear again in Trip Planner for selection
+    if (trip.bookings && trip.bookings.length > 0) {
+      await Booking.updateMany(
+        { _id: { $in: trip.bookings } },
+        { $unset: { vehicle: 1, driver: 1 } }
+      );
+    }
+
+    // Free up the vehicle if it has no other active trips or bookings
+    if (vehicleId) {
+      await releaseVehicleIfIdle(vehicleId);
+    }
+
+    // Notify all pickup & destination stores that this trip was cancelled
+    const uniqueStoreIds = [...new Set((trip.stops ?? []).map((s) => String(s.store)).filter(Boolean))];
+    await Promise.all(
+      uniqueStoreIds.map((storeId) =>
+        notifyStore({
+          storeId,
+          type: "trip",
+          severity: "warning",
+          title: `Trip ${trip.code} Cancelled`,
+          message: `Trip ${trip.code} (${trip.route || "route"}) has been cancelled by Admin. Allocated bookings have been released for rescheduling.`,
+          link: `/trip-progress/${trip.code}`,
+        })
+      )
+    );
+
+    return trip;
+  }
+
+  trip.status = newStatus;
+
+  if (newStatus === "Completed") {
+    trip.stops = trip.stops.map((stop) => ({
+      ...(stop.toObject ? stop.toObject() : stop),
+      status: "Completed",
+    }));
+  }
+
+  await trip.save();
+
+  if (newStatus === "Completed") {
+    if (trip.bookings && trip.bookings.length > 0) {
+      await Booking.updateMany({ _id: { $in: trip.bookings } }, { $set: { status: "Completed" } });
+    }
+    if (trip.vehicle) {
+      await releaseVehicleIfIdle(trip.vehicle);
+    }
+  }
+
+  // Notify all pickup & destination stores on status change
+  const uniqueStoreIds = [...new Set((trip.stops ?? []).map((s) => String(s.store)).filter(Boolean))];
+  await Promise.all(
+    uniqueStoreIds.map((storeId) =>
+      notifyStore({
+        storeId,
+        type: "trip",
+        severity: newStatus === "Delayed" ? "warning" : "info",
+        title: `Trip ${trip.code} ${newStatus}`,
+        message: `Trip ${trip.code} (${trip.route || "route"}) status changed to ${newStatus}.`,
+        link: `/trip-progress/${trip.code}`,
+      })
+    )
+  );
+
+  return trip;
+}
+
 export async function deleteDraftTrip(code) {
   const trip = await Trip.findOne({ code });
   if (!trip) throw ApiError.notFound("Draft trip not found");
@@ -285,7 +372,7 @@ export async function deleteDraftTrip(code) {
 export async function getStoreTrips(user) {
   if (!user.storeId) throw ApiError.forbidden("No store assigned");
 
-  // Hide unfinished admin Drafts from the Store portal
+  // Hide unfinished admin Drafts from the Store portal (Cancelled trips remain visible so stores know)
   const trips = await Trip.find({ "stops.store": user.storeId, status: { $ne: "Draft" } })
     .populate("vehicle", "plate type")
     .populate("driver", "name")
@@ -325,6 +412,9 @@ export async function completeStoreTrip(tripCode, user) {
   // 1. Find the trip
   const trip = await Trip.findOne({ code: tripCode, "stops.store": user.storeId });
   if (!trip) throw ApiError.notFound("Trip not found");
+  if (trip.status === "Cancelled") {
+    throw ApiError.badRequest("Cancelled trips cannot be completed.");
+  }
 
   // 2. Update Trip Status
   trip.status = "Completed";

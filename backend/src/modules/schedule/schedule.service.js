@@ -36,8 +36,8 @@ export async function getScheduleData({ storeId, startDate, endDate }) {
     if (endDate) slotFilter.date.$lte = endDate;
   }
 
-  // Exclude both Unallocated and Draft trips from the live Schedule timeline
-  const tripFilter = { status: { $nin: ["Unallocated", "Draft"] } };
+  // Exclude Unallocated, Draft, and Cancelled trips from the live Schedule timeline
+  const tripFilter = { status: { $nin: ["Unallocated", "Draft", "Cancelled"] } };
   if (storeId) tripFilter["stops.store"] = storeId;
 
   const [slots, allTrips, stores, vehicles] = await Promise.all([
