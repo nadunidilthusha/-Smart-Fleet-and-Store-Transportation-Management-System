@@ -17,14 +17,14 @@ export default function TripProgressList() {
         const formatted = res.data.map(trip => {
           const origin = trip.stops?.[0]?.store?.name || 'Unknown Origin';
           const dest = trip.stops?.[trip.stops.length - 1]?.store?.name || 'Unknown Destination';
-          
+
           return {
             id: trip.code,
             ref: trip.bookings?.[0]?.code || 'No Booking Ref',
             vehicle: trip.vehicle ? `${trip.vehicle.plate} (${trip.vehicle.type})` : 'Unassigned',
             origin: origin,
             dest: dest,
-            eta: trip.nextStop || 'Calculating...',
+            eta: trip.status === 'Cancelled' ? 'Cancelled by Admin' : (trip.nextStop || 'Calculating...'),
             status: trip.status
           };
         });
@@ -40,8 +40,8 @@ export default function TripProgressList() {
 
   const filtered = trips.filter(t => {
     const matchesTab = statusTab === 'All' || t.status === statusTab;
-    const matchesSearch = 
-      t.id.toLowerCase().includes(search.toLowerCase()) || 
+    const matchesSearch =
+      t.id.toLowerCase().includes(search.toLowerCase()) ||
       t.ref.toLowerCase().includes(search.toLowerCase());
     return matchesTab && matchesSearch;
   });
@@ -52,15 +52,15 @@ export default function TripProgressList() {
     <div className="flex flex-col min-h-screen bg-slate-50 p-8">
       <div className="mb-6 flex justify-between items-center">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Inbound Shipments & Trip Progress</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Inbound Shipments &amp; Trip Progress</h1>
           <p className="text-sm text-slate-500 mt-1">Monitor live GPS tracking, delivery timelines, and confirm item receipts.</p>
         </div>
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col">
         <div className="p-4 border-b border-slate-100 flex justify-between items-center gap-4 flex-wrap">
-          <div className="flex gap-2">
-            {['All', 'Scheduled', 'In transit', 'Completed'].map(tab => (
+          <div className="flex gap-2 flex-wrap">
+            {['All', 'Scheduled', 'In transit', 'Completed', 'Cancelled'].map(tab => (
               <button
                 key={tab}
                 onClick={() => setStatusTab(tab)}
@@ -99,24 +99,45 @@ export default function TripProgressList() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.map(t => (
-                <tr key={t.id} className="hover:bg-slate-50/80 transition-colors cursor-pointer" onClick={() => navigate(`/trip-progress/${t.id}`)}>
+                <tr
+                  key={t.id}
+                  className={`transition-colors cursor-pointer ${
+                    t.status === 'Cancelled' ? 'bg-red-50/20 hover:bg-red-50/40' : 'hover:bg-slate-50/80'
+                  }`}
+                  onClick={() => navigate(`/trip-progress/${t.id}`)}
+                >
                   <td className="px-6 py-4 font-bold text-blue-600">{t.id}</td>
                   <td className="px-6 py-4 font-medium text-slate-700">{t.ref}</td>
                   <td className="px-6 py-4 text-slate-600">{t.vehicle}</td>
-                  <td className="px-6 py-4 text-slate-500 text-xs">{t.origin} <ArrowRight size={12} className="inline mx-1" /> {t.dest}</td>
-                  <td className="px-6 py-4 font-semibold text-slate-900">{t.eta}</td>
+                  <td className="px-6 py-4 text-slate-500 text-xs">
+                    {t.origin} <ArrowRight size={12} className="inline mx-1" /> {t.dest}
+                  </td>
+                  <td className={`px-6 py-4 font-semibold ${t.status === 'Cancelled' ? 'text-red-600 text-xs' : 'text-slate-900'}`}>
+                    {t.eta}
+                  </td>
                   <td className="px-6 py-4">
                     <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                      t.status === 'In transit' ? 'bg-blue-50 text-blue-700 border border-blue-100' :
-                      t.status === 'Scheduled' ? 'bg-amber-50 text-amber-700 border border-amber-100' :
-                      'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                      t.status === 'In transit'
+                        ? 'bg-blue-50 text-blue-700 border border-blue-100'
+                        : t.status === 'Scheduled'
+                        ? 'bg-amber-50 text-amber-700 border border-amber-100'
+                        : t.status === 'Cancelled'
+                        ? 'bg-red-50 text-red-700 border border-red-200'
+                        : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
                     }`}>
                       {t.status}
                     </span>
                   </td>
                   <td className="px-6 py-4 text-right">
-                    <button onClick={(e) => { e.stopPropagation(); navigate(`/trip-progress/${t.id}`); }} className="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 font-semibold text-xs rounded-lg transition-colors">
-                      Track Live →
+                    <button
+                      onClick={(e) => { e.stopPropagation(); navigate(`/trip-progress/${t.id}`); }}
+                      className={`px-3 py-1.5 font-semibold text-xs rounded-lg transition-colors ${
+                        t.status === 'Cancelled'
+                          ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
+                      }`}
+                    >
+                      {t.status === 'Cancelled' ? 'View Details →' : 'Track Live →'}
                     </button>
                   </td>
                 </tr>

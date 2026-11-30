@@ -20,7 +20,7 @@ const schema = new mongoose.Schema(
     scheduledAt: { type: Date }, // Planned dispatch date & time chosen in Trip Planner
     status: {
       type: String,
-      enum: ["Draft", "Scheduled", "In transit", "Delayed", "Completed", "Unallocated"],
+      enum: ["Draft", "Scheduled", "In transit", "Delayed", "Completed", "Cancelled", "Unallocated"],
       default: "Scheduled",
     },
     nextStop: { type: String },

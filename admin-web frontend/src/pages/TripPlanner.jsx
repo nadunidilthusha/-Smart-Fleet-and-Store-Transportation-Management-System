@@ -114,7 +114,6 @@ const TripPlanner = () => {
             if (b.status !== 'Approved') return false;
             if (draftBookingCodes.includes(b.id) && !allocatedBookingCodes.has(b.id)) return true;
             if (allocatedBookingCodes.has(b.id)) return false;
-            if (b.vehicle || b.vehiclePlate) return false;
             return true;
           })
           .map((b) => ({
